@@ -1,4 +1,4 @@
-package dev.honktun.clarity
+package dev.honktun.gander
 
 /**
  * How a new config.dae reaches the running engine. Pure Kotlin (unit-tested on the JVM).

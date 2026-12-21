@@ -1,4 +1,4 @@
-package dev.honktun.clarity
+package dev.honktun.gander
 
 import dev.honktun.clarity.DiagText.Endpoint
 import org.junit.Assert.assertEquals

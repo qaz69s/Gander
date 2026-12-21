@@ -1,4 +1,4 @@
-package dev.honktun.clarity
+package dev.honktun.gander
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -7,8 +7,14 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+/*
+ * honk 侧的底层（来自 Honk Box）：
+ *  - Su：模块控制脚本 honk.sh 与 settings.conf，一次一个 su 进程（配置应用 / 诊断等阻塞流程用，界面读取走 Backend.kt 的 Root）；
+ *  - HonkApi：honk-tund 的原生 API（/api/v1/...）阻塞客户端，配置校验 / 热导入 / 诊断用。
+ */
+
 /** Root side: the module's control script and its settings file, all through `su`. Blocking: call on Dispatchers.IO. */
-object Root {
+object Su {
     const val MOD = "/data/adb/modules/honk_tun"
 
     /** Where Magisk / KernelSU / APatch stage a module installed from the app until the next reboot. */
@@ -201,7 +207,7 @@ class Settings(val raw: String) {
 class HttpError(val code: Int, val body: String) : Exception("HTTP $code ${body.take(200)}")
 
 /** honk's native API (`/api/v1/...`) served by honk-tund. Blocking: call on Dispatchers.IO. */
-class Api {
+class HonkApi {
     @Volatile var base = "127.0.0.1:9090"
 
     @Volatile var secret = ""
@@ -249,29 +255,7 @@ class Api {
 
     // ---- runtime ----
 
-    fun traffic(): Traffic {
-        val t = obj("/api/v1/runtime").getJSONObject("traffic")
-        val rates = t.optJSONObject("rates")
-        val bytes = t.optJSONObject("bytes")
-        return Traffic(
-            up = rates.num("upload_bytes_per_second"),
-            down = rates.num("download_bytes_per_second"),
-            upTotal = bytes.num("upload"),
-            downTotal = bytes.num("download"),
-            since = t.str("counter_since")?.let(::epochMs),
-        )
-    }
-
-    fun rss(): Long? = obj("/api/v1/runtime/memory").optJSONObject("process").num("rss_bytes")
-
     fun version(): String? = obj("/api/v1/version").optJSONObject("engine")?.str("version")
-
-    /** `rule`, `global` or `direct`; throws 404 when the engine exposes no mode. */
-    fun mode(): String = obj("/api/v1/x-honk/runtime/mode").getString("mode")
-
-    fun setMode(mode: String) {
-        call("PUT", "/api/v1/x-honk/runtime/mode", JSONObject().put("mode", mode).toString())
-    }
 
     // ---- catalog ----
 
@@ -332,122 +316,9 @@ class Api {
     /** A single-hop node's share link (holds credentials: parse the endpoint, never show it). */
     fun shareLink(nodeId: String): String = obj("/api/v1/x-honk/nodes/" + URLEncoder.encode(nodeId, "UTF-8") + "/share-link").getString("link")
 
-    fun select(groupId: String, memberId: String) {
-        call("PUT", "/api/v1/groups/$groupId/selection", JSONObject().put("member_id", memberId).put("network", "both").toString())
-    }
-
-    /**
-     * Probes a group's direct members (HTTP over TCP, cold), 64 at a time; returns memberId -> ms, or -1 for failed.
-     * [only] limits the probe to those members (sent by id); null probes them all.
-     */
-    fun probeGroup(group: GroupInfo, only: List<Member>? = null): Map<String, Int> {
-        val out = HashMap<String, Int>()
-        val chunks = when {
-            only != null -> only.chunked(64)
-            group.members.size <= 64 -> listOf(null)
-            else -> group.members.chunked(64)
-        }
-        for (chunk in chunks) {
-            val body = JSONObject()
-                .put("target", JSONObject().put("type", "group").put("group_id", group.id))
-                .put("kind", "http")
-                .put("transport", JSONArray().put("tcp"))
-                .put("ip_version", "any")
-                .put("warmth", "cold")
-                .put("members", chunk?.let { c -> JSONArray().also { a -> c.forEach { a.put(it.id) } } } ?: "direct")
-            val op = finish(call("POST", "/api/v1/probes", body.toString()), 120)
-            if (op.optString("status") == "failed") {
-                throw IllegalStateException(op.optJSONObject("error")?.optString("message") ?: "测速失败")
-            }
-            val results = (op.optJSONObject("result") ?: op).optJSONArray("results") ?: JSONArray()
-            for (i in 0 until results.length()) {
-                val r = results.getJSONObject(i)
-                val ms = r.num("latency_ms")?.toInt()
-                val v = if (r.optString("state") == "healthy" && ms != null) ms else -1
-                val id = r.getString("member_id")
-                val prev = out[id]
-                if (prev == null || prev < 0 || (v in 0 until prev)) out[id] = v
-            }
-        }
-        return out
-    }
-
-    // ---- providers ----
-
-    fun providers(): List<ProviderInfo> {
-        val out = mutableListOf<ProviderInfo>()
-        var cursor: String? = null
-        do {
-            val page = obj("/api/v1/providers" + (cursor?.let { "?cursor=" + URLEncoder.encode(it, "UTF-8") } ?: ""))
-            val arr = page.optJSONArray("providers") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val p = arr.getJSONObject(i)
-                out += ProviderInfo(
-                    id = p.getString("id"),
-                    name = p.getString("name"),
-                    kind = p.optString("kind"),
-                    nodeCount = p.optInt("node_count"),
-                    updatedAt = p.str("updated_at")?.let(::epochMs),
-                    status = p.optString("status"),
-                    error = p.optJSONObject("last_error")?.str("message"),
-                )
-            }
-            cursor = page.str("next_cursor")
-        } while (cursor != null)
-        return out
-    }
-
-    /** Fetches a subscription now and waits for honk to publish it; returns an error message or null. */
-    fun refreshProvider(id: String): String? {
-        val op = finish(call("POST", "/api/v1/providers/$id/refresh", null, 15000), 120)
-        return if (op.optString("status") == "failed") op.optJSONObject("error")?.optString("message") ?: "更新失败" else null
-    }
-
-    // ---- connections ----
-
-    fun connections(): ConnSnapshot {
-        val j = obj("/api/v1/connections?limit=1000&detail=full")
-        fun rows(key: String, udp: Boolean): List<Conn> {
-            val arr = j.optJSONArray(key) ?: return emptyList()
-            return (0 until arr.length()).map { i ->
-                val c = arr.getJSONObject(i)
-                val dst = c.optString("dst")
-                val colon = dst.lastIndexOf(':')
-                val addr = if (colon > 0) dst.substring(0, colon).removePrefix("[").removeSuffix("]") else dst
-                val chain = c.optJSONArray("chain")
-                Conn(
-                    id = c.getString("id"),
-                    udp = udp,
-                    host = c.str("domain") ?: addr,
-                    port = if (colon > 0) dst.substring(colon + 1) else "",
-                    process = c.str("pname"),
-                    uid = if (c.has("owner_uid") && !c.isNull("owner_uid")) c.optLong("owner_uid") else null,
-                    outbound = c.str("outbound"),
-                    leafId = chain?.takeIf { it.length() > 0 }?.optString(chain.length() - 1),
-                    rule = c.str("rule_expression"),
-                    up = c.num("upload_bytes") ?: 0,
-                    down = c.num("download_bytes") ?: 0,
-                    started = c.str("started_at")?.let(::epochMs),
-                )
-            }
-        }
-        val list = (rows("tcp", false) + rows("udp", true)).sortedByDescending { it.started ?: 0 }
-        return ConnSnapshot(list, (j.optLong("total_tcp") + j.optLong("total_udp")).toInt())
-    }
-
-    fun connCount(): Int {
-        val j = obj("/api/v1/connections?limit=1")
-        return (j.optLong("total_tcp") + j.optLong("total_udp")).toInt()
-    }
-
-    fun closeConnection(id: String) {
-        call("DELETE", "/api/v1/connections/$id")
-    }
 }
 
-// ---- models ----
-
-data class Traffic(val up: Long?, val down: Long?, val upTotal: Long?, val downTotal: Long?, val since: Long?)
+// ---- honk catalog models (诊断用) ----
 
 data class NodeInfo(val id: String, val name: String, val protocol: String, val builtin: Boolean, val latency: Int?)
 
@@ -463,35 +334,6 @@ data class GroupInfo(
     val leaf: String?,
     val members: List<Member>,
 )
-
-data class ProviderInfo(
-    val id: String,
-    val name: String,
-    val kind: String,
-    val nodeCount: Int,
-    val updatedAt: Long?,
-    val status: String,
-    val error: String?,
-)
-
-data class Conn(
-    val id: String,
-    val udp: Boolean,
-    val host: String,
-    val port: String,
-    val process: String?,
-    val uid: Long?,
-    val outbound: String?,
-    val leafId: String?,
-    val rule: String?,
-    val up: Long,
-    val down: Long,
-    val started: Long?,
-) {
-    val direct get() = outbound == "direct"
-}
-
-class ConnSnapshot(val list: List<Conn>, val total: Int)
 
 // ---- JSON helpers: honk sends 64-bit counters as decimal strings, sometimes numbers ----
 

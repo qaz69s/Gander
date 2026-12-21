@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# honk TUN 模块控制脚本: start | stop | restart | status | log
+# honk TUN 模块控制脚本: start | stop | restart | status [--json] | log
 MODDIR=/data/adb/modules/honk_tun
 HONK_DIR=/data/adb/honk
 RUN=$HONK_DIR/run
@@ -146,6 +146,7 @@ supervise() {
       --dns "$dns" --applied "$APPLIED" $reseed >> "$LOG" 2>&1 &
     dpid=$!
     echo $dpid > "$RUN/daemon.pid"
+    date +%s > "$RUN/start.ts"
     i=0
     while [ $i -lt 30 ] && ! ip link show "$TUN" >/dev/null 2>&1; do
       kill -0 $dpid 2>/dev/null || break
@@ -200,9 +201,28 @@ case "$1" in
     ;;
   restart) "$0" stop; sleep 1; "$0" start ;;
   status)
+    if [ "$2" = "--json" ]; then
+      # Gander App / 快捷设置磁贴读这一行：running、pid、运行秒数、RSS（KB）、API 地址、最近的错误
+      r=false; pid=0; up=0; rss=0
+      if running; then
+        r=true
+        pid=$(cat "$RUN/daemon.pid" 2>/dev/null); pid=${pid:-0}
+        st=$(cat "$RUN/start.ts" 2>/dev/null)
+        [ -n "$st" ] && up=$(( $(date +%s) - st ))
+        [ "$pid" -gt 0 ] 2>/dev/null && rss=$(awk '/^VmRSS:/{print $2; exit}' "/proc/$pid/status" 2>/dev/null)
+      fi
+      err=$(head -c 300 "$HONK_DIR/reseed.err" 2>/dev/null)
+      if [ -z "$err" ] && [ "$r" = false ]; then
+        err=$(grep -iE 'error|failed|cannot' "$LOG" 2>/dev/null | tail -n 1 | cut -c1-300)
+      fi
+      err=$(printf '%s' "$err" | tr -d '"\\' | tr '\n\r\t' '   ')
+      printf '{"running":%s,"pid":%s,"uptime":%s,"rss":%s,"api":"%s","last_error":"%s"}\n' \
+        "$r" "${pid:-0}" "${up:-0}" "${rss:-0}" "$API" "$err"
+      $r && exit 0 || exit 1
+    fi
     if running; then echo "running (pid $(cat "$RUN/daemon.pid" 2>/dev/null))"; ip rule | grep -E "^(${P_BYPASS}|${P_TUN}):" | head -3; exit 0
     else echo "stopped"; exit 1; fi
     ;;
   log) tail -n 50 "$LOG" ;;
-  *) echo "usage: $0 start|stop|restart|status|log"; exit 1 ;;
+  *) echo "usage: $0 start|stop|restart|status [--json]|log"; exit 1 ;;
 esac

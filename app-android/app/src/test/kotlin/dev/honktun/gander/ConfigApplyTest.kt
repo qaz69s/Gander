@@ -1,4 +1,4 @@
-package dev.honktun.clarity
+package dev.honktun.gander
 
 import dev.honktun.clarity.ConfigApply.Diag
 import dev.honktun.clarity.ConfigApply.Next

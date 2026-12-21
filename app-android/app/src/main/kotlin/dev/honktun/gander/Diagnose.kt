@@ -1,4 +1,4 @@
-package dev.honktun.clarity
+package dev.honktun.gander
 
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -11,31 +11,31 @@ import java.net.InetAddress
 object Diagnose {
     private const val MAX_NODES = 6
 
-    fun collect(api: Api, settings: Settings, appVersion: String, progress: (String) -> Unit): String {
+    fun collect(api: HonkApi, settings: Settings, appVersion: String, progress: (String) -> Unit): String {
         val out = StringBuilder()
         fun add(text: String) {
             out.append(DiagText.redact(text)).append('\n')
             progress(out.toString())
         }
-        val dir = Root.DIR
-        add("Honk Box 诊断  " + java.time.LocalDateTime.now().withNano(0).toString().replace('T', ' '))
+        val dir = Su.DIR
+        add("Gander 诊断  " + java.time.LocalDateTime.now().withNano(0).toString().replace('T', ' '))
         add("App $appVersion")
 
         // 1 + 2 + 5: versions, status, rules, routes, addresses
         val tun = settings["TUN"].ifEmpty { "honk0" }.takeIf { it.matches(Regex("[A-Za-z0-9_.-]+")) } ?: "honk0"
         val table = settings["TABLE"].takeIf { it.matches(Regex("\\d+")) } ?: "2024"
-        val base = Root.sh(
+        val base = Su.sh(
             """
             echo "== 模块"
-            grep -E '^(version|versionCode)=' ${Root.MOD}/module.prop 2>&1
-            [ -f ${Root.MOD_UPDATE}/module.prop ] && { echo "待生效:"; grep -E '^(version|versionCode)=' ${Root.MOD_UPDATE}/module.prop; }
+            grep -E '^(version|versionCode)=' ${Su.MOD}/module.prop 2>&1
+            [ -f ${Su.MOD_UPDATE}/module.prop ] && { echo "待生效:"; grep -E '^(version|versionCode)=' ${Su.MOD_UPDATE}/module.prop; }
             echo "== honk.sh status"
-            sh ${Root.SH} status 2>&1; echo "(exit ${'$'}?)"
-            [ -f ${Root.NO_AUTOSTART} ] && echo "开机自启: 关"
-            [ -f ${Root.RESEED_ERR} ] && { echo "reseed.err:"; head -c 600 ${Root.RESEED_ERR}; echo; }
-            echo "config.dae sha: ${'$'}(sha256sum $dir/config.dae 2>/dev/null | cut -c1-12)  applied: ${'$'}(cut -c1-12 ${Root.APPLIED} 2>/dev/null)"
+            sh ${Su.SH} status 2>&1; echo "(exit ${'$'}?)"
+            [ -f ${Su.NO_AUTOSTART} ] && echo "开机自启: 关"
+            [ -f ${Su.RESEED_ERR} ] && { echo "reseed.err:"; head -c 600 ${Su.RESEED_ERR}; echo; }
+            echo "config.dae sha: ${'$'}(sha256sum $dir/config.dae 2>/dev/null | cut -c1-12)  applied: ${'$'}(cut -c1-12 ${Su.APPLIED} 2>/dev/null)"
             echo "== settings.conf (无 SECRET)"
-            grep -vE '^[[:space:]]*(#|SECRET|${'$'})' ${Root.SETTINGS} 2>&1
+            grep -vE '^[[:space:]]*(#|SECRET|${'$'})' ${Su.SETTINGS} 2>&1
             echo "== ip -4 rule"
             ip -4 rule 2>&1
             echo "== ip -6 rule"
@@ -80,7 +80,7 @@ object Diagnose {
         }
         if (endpoints.isEmpty()) {
             // fallback: host:port literals in config.dae and the engine's state db (cached subscription bodies)
-            val raw = Root.sh(
+            val raw = Su.sh(
                 "cat $dir/config.dae 2>/dev/null | grep -v '^[[:space:]]*#' | grep -aoE '@[^ \"/?#]+:[0-9]+|server\"?[[:space:]]*[:=][^,}]*[,}][^,}]*port\"?[[:space:]]*[:=][[:space:]]*\"?[0-9]+' | head -n 200; " +
                     "for f in $dir/data/state/honk.db $dir/data/state/honk.db-wal; do [ -f \$f ] && grep -aoE '@[^ \"/?#@]+:[0-9]+' \$f | head -n 200; done",
                 30,
@@ -127,13 +127,13 @@ object Diagnose {
                 }
             }
         }
-        if (script.isNotEmpty()) add(Root.sh(script.toString(), 20L + endpoints.size * 14L).text)
+        if (script.isNotEmpty()) add(Su.sh(script.toString(), 20L + endpoints.size * 14L).text)
         add("（TCP 连接测试未做：Android 的 nc 不能打 fwmark）")
 
         // 4: engine log
         add("")
         add("== 引擎日志 (最后 60 行)")
-        add(Root.engineLog(60))
+        add(Su.engineLog(60))
         return out.toString()
     }
 

@@ -1,4 +1,4 @@
-package dev.honktun.clarity
+package dev.honktun.gander
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

@@ -1,4 +1,4 @@
-package dev.honktun.clarity
+package dev.honktun.gander
 
 /**
  * 覆写: turns the user's config file (often written for an OpenWrt router) into one honk-tund can run on the phone.

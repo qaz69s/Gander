@@ -1,4 +1,4 @@
-package dev.honktun.clarity
+package dev.honktun.gander
 
 import android.content.Context
 import androidx.work.Constraints
@@ -21,15 +21,15 @@ import java.util.concurrent.TimeUnit
  * is generated from it by [ConfigOverride].
  */
 object ConfigFile {
-    const val PATH = "${Root.DIR}/config.dae"
+    const val PATH = "${Su.DIR}/config.dae"
     const val BAK = "$PATH.bak"
-    const val SOURCE = "${Root.DIR}/config.source.dae"
+    const val SOURCE = "${Su.DIR}/config.source.dae"
     const val SOURCE_BAK = "$SOURCE.bak"
-    const val SUB_CONF = "${Root.DIR}/config_sub.conf"
+    const val SUB_CONF = "${Su.DIR}/config_sub.conf"
 
     /** Whole file, or null when missing or unreadable. */
     fun read(path: String = PATH): String? {
-        val out = Root.sh("if [ -f '$path' ]; then echo HONK_OK; base64 '$path'; else echo HONK_MISSING; fi", 30)
+        val out = Su.sh("if [ -f '$path' ]; then echo HONK_OK; base64 '$path'; else echo HONK_MISSING; fi", 30)
         if (out.code != 0 || !out.text.startsWith("HONK_OK")) return null
         val b64 = out.text.removePrefix("HONK_OK")
         return runCatching { String(Base64.getMimeDecoder().decode(b64), Charsets.UTF_8) }.getOrNull()
@@ -41,14 +41,14 @@ object ConfigFile {
     /** The previous source: config.source.dae.bak, else (older installs) config.dae.bak. */
     fun readBackup(): String? = read(SOURCE_BAK) ?: read(BAK)
 
-    fun hasBackup(): Boolean = Root.sh("[ -f '$SOURCE_BAK' ] || [ -f '$BAK' ] && echo YES", 15).text.contains("YES")
+    fun hasBackup(): Boolean = Su.sh("[ -f '$SOURCE_BAK' ] || [ -f '$BAK' ] && echo YES", 15).text.contains("YES")
 
     /** Atomically replaces [path] with [text]; with [backup], the old file is copied to `.bak` first. */
-    fun write(text: String, path: String = PATH, backup: Boolean = true): Root.Out {
+    fun write(text: String, path: String = PATH, backup: Boolean = true): Su.Out {
         val b64 = Base64.getMimeEncoder(76, "\n".toByteArray()).encodeToString(text.toByteArray(Charsets.UTF_8))
         val bak = if (backup) "[ -f '$path' ] && cp -p '$path' '$path.bak'\n" else ""
-        return Root.sh(
-            "mkdir -p '${Root.DIR}'\n" + bak +
+        return Su.sh(
+            "mkdir -p '${Su.DIR}'\n" + bak +
                 "base64 -d > '$path.tmp' <<'HONK_B64'\n$b64\nHONK_B64\n" +
                 "[ -s '$path.tmp' ] || [ ${text.length} -eq 0 ] || { echo '写入失败'; exit 3; }\n" +
                 "chmod 600 '$path.tmp' && mv -f '$path.tmp' '$path'",
@@ -131,7 +131,7 @@ data class ConfigIssue(val level: String, val line: Int?, val message: String)
 class ValidationResult(val valid: Boolean, val issues: List<ConfigIssue>)
 
 /** `POST /api/v1/config/validate`: full mode laid over the accepted main file first, syntax mode when that is refused. */
-fun Api.validateConfig(text: String): ValidationResult {
+fun HonkApi.validateConfig(text: String): ValidationResult {
     fun body(mode: String, path: String?) = JSONObject()
         .put("mode", mode)
         .put("sources", JSONArray().put(JSONObject().put("id", "candidate").put("content", text).apply { if (path != null) put("path", path) }))
@@ -187,7 +187,7 @@ private fun importFailure(error: JSONObject?, fallback: String): ImportResult {
  * `POST /api/v1/x-honk/config/import {"replace":true}`: the engine re-reads config.dae from disk, validates it,
  * hot-reloads it and records it as a new revision. Never throws.
  */
-fun Api.importConfig(): ImportResult {
+fun HonkApi.importConfig(): ImportResult {
     val body = try {
         call(
             "POST", "/api/v1/x-honk/config/import", JSONObject().put("replace", true).toString(), 30000,
@@ -223,47 +223,96 @@ fun basicConfigCheck(text: String): String? {
     }
 }
 
-// ---- 配置链接: the whole config file comes from one URL ----
+// ---- 订阅管理: 每个订阅是一份完整 dae 配置的链接，可存多个，一个在用 ----
 
-data class ConfigSub(val name: String, val url: String)
+/** One saved config URL (Clarity's 托管订阅). Times are epoch seconds; traffic from `subscription-userinfo`. */
+data class HostedRec(
+    val id: String,
+    val url: String,
+    val name: String,
+    /** Hours between automatic pulls; 0 = manual. Only the active one is pulled in the background. */
+    val interval: Int,
+    val intervalHint: Int = 0,
+    val lastOk: Long = 0,
+    val lastTry: Long = 0,
+    val lastStatus: String = "",
+    val lastMsg: String = "",
+    val upload: Long = 0,
+    val download: Long = 0,
+    val total: Long = 0,
+    val expire: Long = 0,
+) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("url", url).put("name", name).put("interval", interval)
+        .put("interval_hint", intervalHint).put("last_ok", lastOk).put("last_try", lastTry).put("last_status", lastStatus)
+        .put("last_msg", lastMsg).put("upload", upload).put("download", download).put("total", total).put("expire", expire)
 
-/** The config URL and the last update's outcome in app prefs; the URL is mirrored to config_sub.conf for module scripts. */
+    companion object {
+        fun from(o: JSONObject) = HostedRec(
+            id = o.optString("id"), url = o.optString("url"), name = o.optString("name"), interval = o.optInt("interval", 24),
+            intervalHint = o.optInt("interval_hint"), lastOk = o.optLong("last_ok"), lastTry = o.optLong("last_try"),
+            lastStatus = o.optString("last_status"), lastMsg = o.optString("last_msg"), upload = o.optLong("upload"),
+            download = o.optLong("download"), total = o.optLong("total"), expire = o.optLong("expire"),
+        )
+    }
+}
+
+/**
+ * The saved config URLs and the last config change's outcome, in app prefs. The active URL (and its interval) is
+ * mirrored to config_sub.conf for module scripts. Older Honk Box prefs (one `list` URL) migrate on first read.
+ */
 class ConfigSubStore(ctx: Context) {
     private val prefs = ctx.applicationContext.getSharedPreferences("config_sub", Context.MODE_PRIVATE)
 
-    /** Kept as a list for prefs written by 0.2 (several URLs); 0.3 keeps one. */
-    var list: List<ConfigSub>
+    var hosted: List<HostedRec>
         get() {
-            val arr = runCatching { JSONArray(prefs.getString("list", "[]")) }.getOrDefault(JSONArray())
-            return (0 until arr.length()).map { arr.getJSONObject(it).let { o -> ConfigSub(o.optString("name"), o.optString("url")) } }
+            val raw = prefs.getString("hosted", null)
+            if (raw == null) {
+                // 迁移：Honk Box 0.3 的单个配置链接
+                val old = runCatching { JSONArray(prefs.getString("list", "[]")) }.getOrDefault(JSONArray())
+                val url = (0 until old.length()).map { old.getJSONObject(it).optString("url") }.firstOrNull { it.isNotBlank() }
+                if (url == null) return emptyList()
+                val rec = HostedRec(newId(), url, "", prefs.getInt("interval", 0))
+                hosted = listOf(rec)
+                activeId = rec.id
+                return listOf(rec)
+            }
+            val arr = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
+            return (0 until arr.length()).map { HostedRec.from(arr.getJSONObject(it)) }
         }
         set(v) {
             val arr = JSONArray()
-            v.forEach { arr.put(JSONObject().put("name", it.name).put("url", it.url)) }
-            prefs.edit().putString("list", arr.toString()).apply()
+            v.forEach { arr.put(it.toJson()) }
+            prefs.edit().putString("hosted", arr.toString()).apply()
         }
 
-    var active: Int
-        get() = prefs.getInt("active", 0)
-        set(v) = prefs.edit().putInt("active", v).apply()
+    var activeId: String
+        get() = prefs.getString("active_id", "") ?: ""
+        set(v) = prefs.edit().putString("active_id", v).apply()
 
-    /** The one config URL, or "" when none is set. */
-    var url: String
-        get() = current()?.url ?: ""
-        set(v) {
-            list = if (v.isBlank()) emptyList() else listOf(ConfigSub("", v.trim()))
-            active = 0
-        }
+    fun active(): HostedRec? = hosted.let { l -> l.firstOrNull { it.id == activeId } }
 
-    /** Hours between automatic pulls; 0 is off. */
-    var interval: Int
-        get() = prefs.getInt("interval", 0)
-        set(v) = prefs.edit().putInt("interval", v).apply()
+    fun get(id: String): HostedRec? = hosted.firstOrNull { it.id == id }
 
-    /** When the URL was last pulled (drives the catch-up pull on app open). */
-    var lastTime: Long
-        get() = prefs.getLong("last_time", 0)
-        set(v) = prefs.edit().putLong("last_time", v).apply()
+    fun put(rec: HostedRec) {
+        val l = hosted.toMutableList()
+        val i = l.indexOfFirst { it.id == rec.id }
+        if (i >= 0) l[i] = rec else l += rec
+        hosted = l
+    }
+
+    fun remove(id: String) {
+        hosted = hosted.filterNot { it.id == id }
+        if (activeId == id) activeId = ""
+    }
+
+    /** The active config URL, or "" when none is in use. */
+    val url: String get() = active()?.url ?: ""
+
+    /** Hours between automatic pulls of the active URL; 0 is off. */
+    val interval: Int get() = active()?.interval ?: 0
+
+    /** When the active URL was last pulled (drives the catch-up pull on app open). */
+    val lastTime: Long get() = (active()?.lastTry ?: 0) * 1000
 
     /** Outcome of the last config change of any kind (pull, import, editor save). */
     var statusTime: Long
@@ -287,8 +336,6 @@ class ConfigSubStore(ctx: Context) {
         get() = prefs.getString("ovr_warnings", "")!!.split('\n').filter { it.isNotBlank() }
         set(v) = prefs.edit().putString("ovr_warnings", v.joinToString("\n")).apply()
 
-    fun current(): ConfigSub? = list.getOrNull(active) ?: list.firstOrNull()
-
     fun record(r: ConfigPull.Result) {
         statusTime = System.currentTimeMillis()
         statusOk = r.ok
@@ -300,21 +347,30 @@ class ConfigSubStore(ctx: Context) {
     }
 
     /** Writes config_sub.conf (KEY='VALUE' lines) through su. */
-    fun mirror(): Root.Out {
+    fun mirror(): Su.Out {
         fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
         val text = buildString {
-            append("# Honk Box 配置链接（App 写入；模块脚本可读取）\n")
+            append("# Gander 在用的配置链接（App 写入；模块脚本可读取）\n")
             append("CONFIG_URL=").append(q(url)).append('\n')
             append("CONFIG_SUB_INTERVAL=").append(q(interval.toString())).append('\n')
         }
         return ConfigFile.write(text, ConfigFile.SUB_CONF, backup = false)
+    }
+
+    companion object {
+        fun newId(): String = java.util.UUID.randomUUID().toString().substring(0, 8)
     }
 }
 
 object ConfigPull {
     const val MAX_BYTES = 8 * 1024 * 1024
 
-    fun download(url: String): String {
+    /** A downloaded config and what its response headers said (`subscription-userinfo`, `profile-update-interval`). */
+    class Download(val text: String, val upload: Long, val download: Long, val total: Long, val expire: Long, val intervalHint: Int)
+
+    fun download(url: String): String = fetch(url).text
+
+    fun fetch(url: String): Download {
         var target = URL(url.trim())
         repeat(5) {
             val c = target.openConnection() as HttpURLConnection
@@ -342,7 +398,16 @@ object ConfigPull {
                     }
                     buf.toByteArray()
                 }
-                return String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+                val info = (c.getHeaderField("subscription-userinfo") ?: "").split(';').mapNotNull { kv ->
+                    val k = kv.substringBefore('=', "").trim().lowercase()
+                    val v = kv.substringAfter('=', "").trim().toBigDecimalOrNull()?.toLong()
+                    if (k.isEmpty() || v == null) null else k to v
+                }.toMap()
+                val hint = c.getHeaderField("profile-update-interval")?.trim()?.toIntOrNull() ?: 0
+                return Download(
+                    String(bytes, Charsets.UTF_8).removePrefix("\uFEFF"),
+                    info["upload"] ?: 0, info["download"] ?: 0, info["total"] ?: 0, info["expire"] ?: 0, hint,
+                )
             } finally {
                 c.disconnect()
             }
@@ -362,17 +427,17 @@ object ConfigPull {
         ValidationResult(v.valid, v.issues.map { it.copy(line = it.line?.let { l -> o.sourceLine(l) }) })
 
     /** Polls until honk runs and its API answers, up to [seconds]. */
-    private fun waitForApi(api: Api, seconds: Int = 20): Status {
-        var st = Root.status()
+    private fun waitForApi(api: HonkApi, seconds: Int = 20): Status {
+        var st = Su.status()
         repeat(seconds) {
             if (st.state == RootState.Running && runCatching { api.obj("/api/v1/runtime") }.isSuccess) return st
             Thread.sleep(1000)
-            st = Root.status()
+            st = Su.status()
         }
         return st
     }
 
-    private fun apiFor(status: Status) = Api().apply {
+    private fun apiFor(status: Status) = HonkApi().apply {
         base = status.settings.apiAddress
         secret = status.settings["SECRET"]
     }
@@ -383,7 +448,7 @@ object ConfigPull {
      * [allowRestart] false: only the hot import is tried. Returns the outcome and, for a bad config, its issues.
      */
     fun pushToEngine(allowRestart: Boolean = true): Result {
-        val status = Root.status()
+        val status = Su.status()
         if (status.state == RootState.NoRoot) return Result(false, "没有 Root 权限")
         val api = apiFor(status)
         var why = "引擎未运行"
@@ -391,7 +456,7 @@ object ConfigPull {
             val r = api.importConfig()
             when (r.next) {
                 ConfigApply.Next.Done -> {
-                    Root.markApplied()
+                    Su.markApplied()
                     return Result(true, "已热更新，无需重启")
                 }
                 ConfigApply.Next.Invalid -> return Result(false, "配置未生效：" + r.message, r.issues)
@@ -399,18 +464,18 @@ object ConfigPull {
             }
         }
         if (!allowRestart) return Result(false, "需要重启才能生效（$why）")
-        Root.control("restart")
-        val after = waitForApi(apiFor(Root.status()))
+        Su.control("restart")
+        val after = waitForApi(apiFor(Su.status()))
         if (after.state != RootState.Running) {
-            val tail = Root.log(15).lines().takeLast(6).joinToString("\n")
+            val tail = Su.log(15).lines().takeLast(6).joinToString("\n")
             return Result(false, "已写入，但 honk 没能启动（可用「恢复备份」）\n$tail")
         }
         if (!after.configPending) return Result(true, "已更新并重启")
-        Root.reseedError()?.let { return Result(false, "新配置没能加载，仍在用旧配置：$it") }
+        Su.reseedError()?.let { return Result(false, "新配置没能加载，仍在用旧配置：$it") }
         // An older module (no re-import on start): the engine is up again, try the API once more.
         val r = apiFor(after).importConfig()
         if (r.next == ConfigApply.Next.Done) {
-            Root.markApplied()
+            Su.markApplied()
             return Result(true, "已更新并重启")
         }
         if (r.next == ConfigApply.Next.Invalid) return Result(false, "配置未生效：" + r.message, r.issues)
@@ -423,8 +488,8 @@ object ConfigPull {
      * engine run it ([pushToEngine]). An unchanged source is left alone unless [force] (or the engine does not run
      * it yet).
      */
-    fun applyConfig(source: String, force: Boolean = true): Result {
-        val status = Root.status()
+    fun applyConfig(source: String, force: Boolean = true, push: Boolean = true): Result {
+        val status = Su.status()
         if (status.state == RootState.NoRoot) return Result(false, "没有 Root 权限")
         val src = (source.removePrefix("\uFEFF")).let { if (it.endsWith("\n")) it else it + "\n" }
         basicConfigCheck(src)?.let { return Result(false, it) }
@@ -451,26 +516,54 @@ object ConfigPull {
             val w = ConfigFile.write(o.text)
             if (w.code != 0) return Result(false, "写入失败：" + w.text.takeLast(120), override = o)
         }
+        if (!push) return Result(true, "已保存（$checked），下次启动 honk 时生效", override = o)
         val r = pushToEngine()
         if (!r.ok && r.issues.isNotEmpty()) {
             // The engine refused the file itself: put the previous files back so disk matches what runs.
-            if (!unchanged) Root.sh("cd '${Root.DIR}' && [ -f config.source.dae.bak ] && cp -p config.source.dae.bak config.source.dae; [ -f config.dae.bak ] && cp -p config.dae.bak config.dae; true")
+            if (!unchanged) Su.sh("cd '${Su.DIR}' && [ -f config.source.dae.bak ] && cp -p config.source.dae.bak config.source.dae; [ -f config.dae.bak ] && cp -p config.dae.bak config.dae; true")
             return Result(false, r.message, mapIssues(ValidationResult(false, r.issues), o).issues, o)
         }
         return Result(r.ok, if (r.ok) r.message + " · " + checked else r.message, override = o)
     }
 
-    /** Downloads the config URL and applies it; records the outcome in [store]. */
+    /** Downloads the active config URL and applies it; records the outcome in [store]. */
     fun pull(store: ConfigSubStore, force: Boolean): Result {
-        val url = store.url
-        if (url.isBlank()) return Result(false, "还没有填配置链接")
-        val r = try {
-            applyConfig(download(url), force)
+        val rec = store.active() ?: return Result(false, "还没有在用的订阅")
+        return pullOne(store, rec.id, apply = true, force = force)
+    }
+
+    /**
+     * Downloads one saved config URL. [apply]: write it as the config and make the engine run it (the subscription
+     * becomes the active one when that works); otherwise only check it and record traffic / status. Never throws.
+     */
+    fun pullOne(store: ConfigSubStore, id: String, apply: Boolean, force: Boolean = true): Result {
+        val rec = store.get(id) ?: return Result(false, "订阅不存在")
+        val now = System.currentTimeMillis() / 1000
+        val d = try {
+            fetch(rec.url)
         } catch (e: Exception) {
-            Result(false, "下载失败：" + (e.message ?: e.javaClass.simpleName))
+            val msg = "下载失败：" + (e.message ?: e.javaClass.simpleName)
+            store.put(rec.copy(lastTry = now, lastStatus = "error", lastMsg = msg))
+            return Result(false, msg)
         }
-        store.lastTime = System.currentTimeMillis()
-        store.record(r)
+        val withInfo = rec.copy(
+            lastTry = now,
+            upload = d.upload, download = d.download, total = d.total, expire = d.expire,
+            intervalHint = if (d.intervalHint > 0) d.intervalHint else rec.intervalHint,
+        )
+        val r = if (apply) {
+            applyConfig(d.text, force)
+        } else {
+            basicConfigCheck(d.text)?.let { Result(false, it) } ?: Result(true, "已下载并检查（未使用）")
+        }
+        store.put(
+            if (r.ok) withInfo.copy(lastOk = now, lastStatus = "ok", lastMsg = r.message.lineSequence().first())
+            else withInfo.copy(lastStatus = if (r.issues.isNotEmpty()) "invalid" else "error", lastMsg = r.message.lineSequence().first()),
+        )
+        if (apply) {
+            if (r.ok) store.activeId = id
+            store.record(r)
+        }
         return r
     }
 
@@ -487,7 +580,7 @@ object ConfigPull {
         wm.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, req)
     }
 
-    private const val WORK = "honk-config-sub"
+    private const val WORK = "gander-config-sub"
 }
 
 /** Periodic pull of the config URL; only rewrites the files and restarts honk when the downloaded file changed. */
@@ -497,5 +590,41 @@ class ConfigSubWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
         if (store.interval <= 0 || store.url.isBlank()) return Result.success()
         ConfigPull.pull(store, force = false)
         return Result.success()
+    }
+}
+
+// ---- 编辑器 / 订阅面板里改 subscription { } 块（dae 语法） ----
+
+object DaeEdit {
+    /** URL of the subscription tagged [name]. */
+    fun subUrl(text: String, name: String): String? = DaeSubs.entries(text).firstOrNull { it.name == name }?.url
+
+    /**
+     * Replaces the URL of the subscription entry whose URL is [oldUrl] (else whose tag is [name]) with [url].
+     * Null when the entry is not found.
+     */
+    fun replaceSubUrl(text: String, name: String, oldUrl: String?, url: String): String? {
+        val b = DaeSubs.find(text) ?: return null
+        val target = b.entries.firstOrNull { oldUrl != null && it.url == oldUrl } ?: b.entries.firstOrNull { it.name == name } ?: return null
+        val block = text.substring(b.start, b.end)
+        val i = block.indexOf(target.url)
+        if (i < 0 || target.url.isEmpty()) return null
+        val nb = block.substring(0, i) + url.replace("'", "%27") + block.substring(i + target.url.length)
+        return text.substring(0, b.start) + nb + text.substring(b.end)
+    }
+
+    /** Adds `name: 'url'` to the subscription { } block (created when missing); null when the tag already exists. */
+    fun insertSub(text: String, name: String, url: String): String? {
+        val entry = "    $name: '" + url.replace("'", "%27") + "'"
+        val b = DaeSubs.find(text)
+        if (b == null) return text.trimEnd() + "\n\nsubscription {\n$entry\n}\n"
+        if (b.entries.any { it.name == name }) return null
+        val close = b.end - 1
+        val lineStart = text.lastIndexOf('\n', close - 1) + 1
+        return if (text.substring(lineStart, close).isBlank()) {
+            text.substring(0, lineStart) + entry + "\n" + text.substring(lineStart)
+        } else {
+            text.substring(0, close) + "\n" + entry + "\n" + text.substring(close)
+        }
     }
 }
