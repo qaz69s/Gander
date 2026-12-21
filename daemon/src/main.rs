@@ -16,7 +16,7 @@ use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use honk_core::embed::{EmbedOptions, EmbeddedRuntime, TunnelConfig, TunnelState};
+use honk_core::embed::{EmbedOptions, EmbeddedRuntime, TunnelConfig};
 use honk_outbound::util::SocketProtector;
 use std::io;
 use std::net::SocketAddr;
@@ -175,6 +175,19 @@ fn main() -> Result<()> {
         opts
     };
 
+    // A database written by the older side-branch engine (schema v5): take it back to v4 so honk main opens it.
+    match reseed::downgrade_v5(&args.data_dir) {
+        Ok(true) => {
+            eprintln!("honk-tund: state db was schema v5 (older honk build); downgraded to v4, config.dae will be imported");
+            // The engine will run config.dae as imported now; drop the stale record so the app re-syncs it.
+            if let Some(p) = &args.applied {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        Ok(false) => {}
+        Err(e) => eprintln!("honk-tund: state db downgrade failed: {e:#}"),
+    }
+
     // config.dae changed since the engine last took it: clear the stored revisions so this start imports it.
     let reseed = match &args.reseed {
         None => None,
@@ -257,17 +270,23 @@ fn main() -> Result<()> {
     eprintln!("honk-tund: tunnel running (mark {:#x})", args.mark);
 
     // Run until SIGTERM/SIGINT, or exit non-zero if the packet worker fails so the
-    // module's supervisor restarts us.
-    let mut state = engine.subscribe_tunnel_state();
+    // module's supervisor restarts us. honk main has no tunnel-state watch, so the engine
+    // phase ("running" / "standby" / "failed") is polled.
     let failed = handle.block_on(async {
         use tokio::signal::unix::{SignalKind, signal};
         let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
         let mut int = signal(SignalKind::interrupt()).expect("SIGINT handler");
-        tokio::select! {
-            _ = term.recv() => None,
-            _ = int.recv() => None,
-            r = state.wait_for(|s| matches!(s, TunnelState::Failed { .. })) => {
-                r.ok().map(|s| format!("{:?}", *s))
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
+        loop {
+            tokio::select! {
+                _ = term.recv() => break None,
+                _ = int.recv() => break None,
+                _ = tick.tick() => {
+                    let phase = engine.state().await;
+                    if phase == "failed" || phase == "closed" {
+                        break Some(format!("engine phase {phase}"));
+                    }
+                }
             }
         }
     });

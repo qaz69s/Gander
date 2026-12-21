@@ -131,7 +131,7 @@ APPLIED=$HONK_DIR/applied.sha
 reseed_arg() {
   want=$(sha256sum "$HONK_DIR/config.dae" 2>/dev/null | cut -d' ' -f1)
   have=$(cat "$APPLIED" 2>/dev/null | tr -d ' \n')
-  [ -n "$want" ] && [ "$want" != "$have" ] && echo "--reseed $want --applied $APPLIED"
+  [ -n "$want" ] && [ "$want" != "$have" ] && echo "--reseed $want"
 }
 
 supervise() {
@@ -143,7 +143,7 @@ supervise() {
     # shellcheck disable=SC2086
     "$BIN" --config "$HONK_DIR/config.dae" --data-dir "$HONK_DIR/data" \
       --tun "$TUN" --mtu "$MTU" --mark "$MARK" --api "$API" --secret "$SECRET" \
-      --dns "$dns" $reseed >> "$LOG" 2>&1 &
+      --dns "$dns" --applied "$APPLIED" $reseed >> "$LOG" 2>&1 &
     dpid=$!
     echo $dpid > "$RUN/daemon.pid"
     i=0
