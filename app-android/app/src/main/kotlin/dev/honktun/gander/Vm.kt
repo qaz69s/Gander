@@ -618,7 +618,7 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
                     modeBusy = ""
                     if (d != null) modePage = d
                     when {
-                        d != null && d.applyError != null -> say(d.applyError ?: "")
+                        d != null && d.applyError != null -> say(d.applyError)
                         else -> okMsg()?.let { say(it) }
                     }
                     if (d != null) settingsMap = settingsMap + d.settings

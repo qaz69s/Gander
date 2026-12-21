@@ -1,7 +1,7 @@
 package dev.honktun.gander
 
-import dev.honktun.clarity.ConfigApply.Diag
-import dev.honktun.clarity.ConfigApply.Next
+import dev.honktun.gander.ConfigApply.Diag
+import dev.honktun.gander.ConfigApply.Next
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

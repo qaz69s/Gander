@@ -221,7 +221,7 @@ object Root {
 
     /** honk.log 末尾（首读最多 48KB），之后按字节偏移增量读；level 不过滤（运行日志是脚本 + honk-tund 输出） */
     suspend fun logTail(since: Long, @Suppress("UNUSED_PARAMETER") level: String): LogChunk {
-        runCatching {
+        try {
             val find = "f=$LOG; [ -f \"\$f\" ] || exit 3; s=\$(stat -c %s \"\$f\"); echo \"\$s\"; "
             val r0 = withContext(Dispatchers.IO) { RootShell.runRaw(find + "if [ $since -le 0 ] || [ $since -gt \$s ]; then tail -c 49152 \"\$f\"; else tail -c +${since + 1} \"\$f\" | head -c 262144; fi", 8_000) }
             if (r0.code == 0) {
@@ -237,6 +237,8 @@ object Root {
                     return LogChunk(if (fresh) size else consumed.coerceAtMost(size), lines)
                 }
             }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
         }
         return LogChunk(since, emptyList())
     }

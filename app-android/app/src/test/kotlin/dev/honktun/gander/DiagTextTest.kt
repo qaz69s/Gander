@@ -1,6 +1,6 @@
 package dev.honktun.gander
 
-import dev.honktun.clarity.DiagText.Endpoint
+import dev.honktun.gander.DiagText.Endpoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
