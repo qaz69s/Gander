@@ -1,9 +1,11 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Gander: a "G" -->
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M68,40.5A20,20 0,1 0,74,54L59,54" />
-    <path android:fillColor="#FF7CC4FF"
-        android:pathData="M54,54m-3.5,0a3.5,3.5 0,1 1,7 0a3.5,3.5 0,1 1,-7 0" />
+    <!-- Gander: one goose neck-and-head curve, cream with an orange beak, inside the 66dp safe zone -->
+    <path android:strokeColor="#FFF3EDE4" android:strokeWidth="5.4" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M55.5,33.5 C47,35.5 45.5,44 50.5,50.5 C55.5,57 66,59.5 66,67.5 C66,76.5 50,78.5 35.5,68.5" />
+    <path android:fillColor="#FFF3EDE4" android:pathData="M58,25.4 A5.2,5.2 0,1 1,58,35.8 A5.2,5.2 0,1 1,58,25.4 Z" />
+    <path android:fillColor="#FFFF6B3D" android:strokeColor="#FFFF6B3D" android:strokeWidth="1.2" android:strokeLineJoin="round"
+        android:pathData="M62.4,28.2 L70.5,31 L62.4,33.4 Z" />
+    <path android:fillColor="#FF1C1A18" android:pathData="M59.4,29.6 m-1,0 a1,1 0,1 1,2 0 a1,1 0,1 1,-2 0" />
 </vector>
