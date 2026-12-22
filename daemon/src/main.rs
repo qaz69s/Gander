@@ -142,6 +142,24 @@ async fn check_secret(
     Ok(next.run(req).await)
 }
 
+/// Bytes through the TUN since it was created: tx = packets the kernel hands us (apps' upload),
+/// rx = packets we write back (download).
+fn tun_traffic(tun: &str) -> Response {
+    let read = |f: &str| {
+        std::fs::read_to_string(format!("/sys/class/net/{tun}/statistics/{f}"))
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+    };
+    let body = match (read("tx_bytes"), read("rx_bytes")) {
+        (Some(up), Some(down)) => format!("{{\"upload\":{up},\"download\":{down}}}"),
+        _ => "{\"upload\":null,\"download\":null}".to_string(),
+    };
+    Response::builder()
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(body))
+        .expect("static response")
+}
+
 /// Records that the engine now runs config.dae as it was when gander.sh hashed it.
 fn mark_applied(args: &Args) {
     let (Some(sha), Some(path)) = (&args.reseed, &args.applied) else {
@@ -229,8 +247,18 @@ fn main() -> Result<()> {
 
     // API first, so the web UI can show a config error even if the tunnel can't start.
     if let Some(addr) = args.api {
+        // Embedded honk never starts its traffic sampler (only NativeServer::start does), so
+        // /api/v1/runtime reports no bytes or rates. Expose the TUN's own counters instead.
+        let tun_name = args.tun.clone();
         let router = engine
             .api_router()
+            .route(
+                "/api/v1/x-gander/traffic",
+                axum::routing::get(move || {
+                    let tun = tun_name.clone();
+                    async move { tun_traffic(&tun) }
+                }),
+            )
             .layer(middleware::from_fn_with_state(
                 Arc::new(args.secret.clone()),
                 check_secret,

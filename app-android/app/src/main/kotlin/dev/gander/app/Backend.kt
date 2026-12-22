@@ -893,7 +893,9 @@ object Api {
     suspend fun connections(): ConnSnapshot {
         val j = mc("GET", "/api/v1/connections?limit=1000&detail=full", null, 4000) as? JSONObject ?: JSONObject()
         val rt = try { mc("GET", "/api/v1/runtime", null, 4000) as? JSONObject } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; null }
-        val bytes = rt?.optJSONObject("traffic")?.optJSONObject("bytes")
+        // 内嵌引擎不跑流量采样，runtime 里的 bytes 为空：改读 gander-tund 提供的 TUN 计数
+        val bytes = rt?.optJSONObject("traffic")?.optJSONObject("bytes")?.takeIf { it.num("download") != null }
+            ?: try { mc("GET", "/api/v1/x-gander/traffic", null, 4000) as? JSONObject } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; null }
         val names = nodeNames
         val gnames = groupNames
         val px = cached("proxies")?.optJSONObject("proxies")
