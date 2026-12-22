@@ -13,6 +13,8 @@ if [ -d "$OLD_MOD" ] || [ -d "$OLD_DIR" ]; then
   ui_print "- 发现旧模块 honk_tun，停止它"
   pkill -f "honk_tun/scripts/smart.sh" 2>/dev/null
   [ -f "$OLD_MOD/scripts/honk.sh" ] && sh "$OLD_MOD/scripts/honk.sh" stop >/dev/null 2>&1
+  # supervisor 还活着会在数据目录搬走后（找不到 stop 标记）把 honk-tund 重新拉起来、占住 API 端口
+  pkill -f "honk_tun/scripts/honk.sh" 2>/dev/null
   p=$(pidof honk-tund 2>/dev/null); [ -n "$p" ] && { kill $p 2>/dev/null; sleep 1; kill -9 $p 2>/dev/null; }
 fi
 if [ -d "$OLD_DIR" ] && [ ! -e "$GANDER_DIR" ]; then
@@ -22,8 +24,9 @@ if [ -d "$OLD_DIR" ] && [ ! -e "$GANDER_DIR" ]; then
     for f in "$GANDER_DIR"/*.dae "$GANDER_DIR"/*.dae.bak "$GANDER_DIR"/*.conf; do
       [ -f "$f" ] && sed -i 's#/data/adb/honk/#/data/adb/gander/#g; s#/data/adb/modules/honk_tun/scripts/honk\.sh#/data/adb/modules/gander/scripts/gander.sh#g' "$f"
     done
-    [ -f "$GANDER_DIR/run/honk.log" ] && mv -f "$GANDER_DIR/run/honk.log" "$GANDER_DIR/run/gander.log"
-    rm -f "$GANDER_DIR"/run/*.pid "$GANDER_DIR"/run/stop "$GANDER_DIR"/run/smart.* 2>/dev/null
+    # 旧日志 / 旧错误属于旧模块：不带过来（否则 Gander 未运行时会把旧的 honk-tund 报错当成自己的）
+    rm -f "$GANDER_DIR"/run/honk.log "$GANDER_DIR"/reseed.err "$GANDER_DIR"/run/*.pid "$GANDER_DIR"/run/stop \
+      "$GANDER_DIR"/run/smart.* "$GANDER_DIR"/run/start.err "$GANDER_DIR"/run/attempt 2>/dev/null
   else
     ui_print "! 迁移失败，旧数据留在 $OLD_DIR"
   fi
@@ -32,7 +35,7 @@ elif [ -d "$OLD_DIR" ]; then
 fi
 if [ -d "$OLD_MOD" ]; then
   # 旧模块的 uninstall.sh 会 rm -rf /data/adb/honk：换成只停进程
-  printf '#!/system/bin/sh\npkill -f "honk_tun/scripts/smart.sh" 2>/dev/null\np=$(pidof honk-tund 2>/dev/null); [ -n "$p" ] && kill $p 2>/dev/null\n' > "$OLD_MOD/uninstall.sh"
+  printf '#!/system/bin/sh\npkill -f "honk_tun/scripts/smart.sh" 2>/dev/null\npkill -f "honk_tun/scripts/honk.sh" 2>/dev/null\np=$(pidof honk-tund 2>/dev/null); [ -n "$p" ] && kill $p 2>/dev/null\n' > "$OLD_MOD/uninstall.sh"
   touch "$OLD_MOD/remove"
   ui_print "- 旧模块 honk_tun 已标记为卸载（重启后移除）"
 fi

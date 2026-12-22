@@ -9,6 +9,10 @@ export LD_LIBRARY_PATH=$MODDIR/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 LOG=$RUN/gander.log
 PIDF=$RUN/supervisor.pid
 STOPF=$RUN/stop
+# 本次启动失败的原因（脚本检测到的，如端口被占）；stop 时清掉
+ERRF=$RUN/start.err
+# 存在 = 用户要它运行（start 建、stop 删）；status 只在它存在时报引擎的错误
+ATTEMPT=$RUN/attempt
 
 . "$GANDER_DIR/settings.conf"
 P_BYPASS=$PREF
@@ -137,6 +141,8 @@ reseed_arg() {
 supervise() {
   rm -f "$STOPF"
   while [ ! -f "$STOPF" ]; do
+    # 重启前端口被别的程序抢了：不再空转重启，停下来报错
+    api_port_free || { touch "$STOPF"; break; }
     dns=$(dns_arg)
     reseed=$(reseed_arg)
     log "starting gander-tund (dns $dns)${reseed:+, config.dae changed: re-importing}"
@@ -164,17 +170,60 @@ supervise() {
 running() { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
 
 # 杀掉所有 gander-tund（包括脚本不知道的残留进程：旧版本、丢了 pid 文件的），
-# 残留的 supervisor 看到 $STOPF 后会自己退出。
+# 以及改名前旧模块 honk_tun 的 honk-tund 和它的 supervisor / smart.sh（迁移后可能还活着、占着 API 端口）。
+# 残留的 gander supervisor 看到 $STOPF 后会自己退出。
+DAEMONS="gander-tund honk-tund"
 kill_all() {
   touch "$STOPF"
-  pids=$(pidof gander-tund 2>/dev/null)
+  pkill -f "honk_tun/scripts/honk.sh" 2>/dev/null
+  pkill -f "honk_tun/scripts/smart.sh" 2>/dev/null
+  pids=$(pidof $DAEMONS 2>/dev/null)
   [ -n "$pids" ] || return 0
-  log "stopping gander-tund ($pids)"
+  log "stopping $DAEMONS ($pids)"
   kill $pids 2>/dev/null
-  i=0; while [ -n "$(pidof gander-tund 2>/dev/null)" ] && [ $i -lt 10 ]; do sleep 0.5; i=$((i + 1)); done
-  pids=$(pidof gander-tund 2>/dev/null)
+  i=0; while [ -n "$(pidof $DAEMONS 2>/dev/null)" ] && [ $i -lt 10 ]; do sleep 0.5; i=$((i + 1)); done
+  pids=$(pidof $DAEMONS 2>/dev/null)
   [ -n "$pids" ] && kill -9 $pids 2>/dev/null
   sleep 1
+}
+
+# 正在监听 TCP 端口 $1 的进程：输出 "pid 名字"，没人监听时返回 1
+port_holder() {
+  hex=$(printf '%04X' "$1")
+  inodes=$(awk -v h=":$hex" '$2 ~ (h "$") && $4 == "0A" { print $10 }' /proc/net/tcp /proc/net/tcp6 2>/dev/null)
+  [ -n "$inodes" ] || return 1
+  pid=$(ls -l /proc/[0-9]*/fd 2>/dev/null | awk -v ino="$inodes" '
+    BEGIN { n = split(ino, a, " "); for (i = 1; i <= n; i++) want["socket:[" a[i] "]"] = 1 }
+    /^\/proc\/[0-9]+\/fd:$/ { p = $0; sub(/^\/proc\//, "", p); sub(/\/fd:$/, "", p); next }
+    ($NF in want) { print p; exit }')
+  name=""
+  if [ -n "$pid" ]; then
+    name=$(tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | head -n 1)
+    name=${name##*/}
+    [ -n "$name" ] || name=$(cat "/proc/$pid/comm" 2>/dev/null)
+  fi
+  echo "${pid:-0} ${name:-未知进程}"
+}
+
+# 启动前确保 API 端口空闲：残留的 gander-tund / honk-tund 直接杀掉；别的程序（如 Clarity 的 mihomo）占着就报错
+api_port_free() {
+  [ "$API" = off ] && return 0
+  port=${API##*:}
+  case "$port" in ''|*[!0-9]*) return 0 ;; esac
+  h=$(port_holder "$port") || return 0
+  hpid=${h%% *}; hname=${h#* }
+  case "$hname" in
+    gander-tund|honk-tund)
+      log "port $port held by stray $hname ($hpid): killing it"
+      kill -9 "$hpid" 2>/dev/null; sleep 1
+      h=$(port_holder "$port") || return 0
+      hname=${h#* }
+      ;;
+  esac
+  msg="端口 $port 被 $hname 占用，请到 代理模式 → API 地址 换个端口"
+  log "cannot start: API port $port is held by $hname (pid ${h%% *})"
+  echo "$msg" > "$ERRF"
+  return 1
 }
 
 case "$1" in
@@ -186,6 +235,14 @@ case "$1" in
     kill_all
     : > "$LOG"
     net_down
+    # 上一次的错误只属于上一次：清掉，本次失败时重新写
+    rm -f "$ERRF" "$GANDER_DIR/reseed.err"
+    if ! api_port_free; then
+      rm -f "$ATTEMPT"
+      cat "$ERRF"
+      exit 1
+    fi
+    touch "$ATTEMPT"
     ( supervise ) < /dev/null > /dev/null 2>&1 &
     echo $! > "$PIDF"
     sleep 2
@@ -198,7 +255,8 @@ case "$1" in
     running && kill -9 "$(cat "$PIDF")" 2>/dev/null
     kill_all
     net_down
-    rm -f "$PIDF"
+    # 用户主动停止：不留错误
+    rm -f "$PIDF" "$ATTEMPT" "$ERRF"
     echo "stopped"
     ;;
   restart) "$0" stop; sleep 1; "$0" start ;;
@@ -213,9 +271,16 @@ case "$1" in
         [ -n "$st" ] && up=$(( $(date +%s) - st ))
         [ "$pid" -gt 0 ] 2>/dev/null && rss=$(awk '/^VmRSS:/{print $2; exit}' "/proc/$pid/status" 2>/dev/null)
       fi
-      err=$(head -c 300 "$GANDER_DIR/reseed.err" 2>/dev/null)
-      if [ -z "$err" ] && [ "$r" = false ]; then
-        err=$(grep -iE 'error|failed|cannot' "$LOG" 2>/dev/null | tail -n 1 | cut -c1-300)
+      # 只报本次启动（最近一次 start 之后、最后一轮 starting 之后）的错误；用户停止后不报
+      err=$(head -c 300 "$ERRF" 2>/dev/null)
+      if [ -z "$err" ] && [ -f "$ATTEMPT" ]; then
+        err=$(head -c 300 "$GANDER_DIR/reseed.err" 2>/dev/null)
+        if [ -z "$err" ]; then
+          cur=$(awk '/starting gander-tund/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }' "$LOG" 2>/dev/null)
+          if [ "$r" = true ]; then pat='cannot bind API'; else pat='error|failed|cannot'; fi
+          err=$(printf '%s' "$cur" | grep -iE "$pat" | tail -n 1 | cut -c1-300)
+          case "$err" in *"cannot bind API"*"in use"*) err="端口 ${API##*:} 被占用，请到 代理模式 → API 地址 换个端口" ;; esac
+        fi
       fi
       err=$(printf '%s' "$err" | tr -d '"\\' | tr '\n\r\t' '   ')
       printf '{"running":%s,"pid":%s,"uptime":%s,"rss":%s,"api":"%s","last_error":"%s"}\n' \

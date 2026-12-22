@@ -321,7 +321,7 @@ fun ModeScreen(vm: AppVm, focusApps: Boolean, onBack: () -> Unit) {
             InsetDivider()
             NavRow("MTU", null, S["MTU"] ?: "9000", mono = true) { sheet = "mtu" }
             InsetDivider()
-            NavRow("API 地址", null, S["API"] ?: "127.0.0.1:9090", mono = true)
+            NavRow("API 地址", null, S["API"] ?: "127.0.0.1:9090", mono = true) { sheet = "api" }
             InsetDivider()
             NavRow("API SECRET", null, if ((S["SECRET"] ?: "").isEmpty()) "未设置" else "已设置") { sheet = "secret" }
         }
@@ -397,6 +397,15 @@ fun ModeScreen(vm: AppVm, focusApps: Boolean, onBack: () -> Unit) {
             validate = { v -> if (v.isEmpty() || v.split(',').all { Regex("^(\\d{1,3}(\\.\\d{1,3}){3}|\\[[0-9a-fA-F:]+])(:\\d{1,5})?$").matches(it.trim()) }) null else "格式不正确" },
             onDismiss = { sheet = null },
         ) { sheet = null; vm.modeSave(mapOf("DNS" to it), "restart") }
+        sh == "api" -> TextSheet(
+            "API 地址", initial = S["API"] ?: "127.0.0.1:9090", placeholder = "127.0.0.1:9090", desc = "端口被占用（如 Clarity）时换一个",
+            validate = { v ->
+                val m = Regex("^(127\\.0\\.0\\.1|0\\.0\\.0\\.0):(\\d{1,5})$").find(v)
+                val port = m?.groupValues?.get(2)?.toIntOrNull()
+                if (port == null || port !in 1024..65535) "格式：127.0.0.1:端口（1024–65535）" else null
+            },
+            onDismiss = { sheet = null },
+        ) { sheet = null; vm.saveApi(it) }
         sh == "secret" -> TextSheet(
             "API SECRET", initial = S["SECRET"] ?: "", placeholder = "留空 = 不鉴权", desc = "API 密钥，仅监听 127.0.0.1",
             validate = { v -> if (v.contains('"') || v.contains('\'') || v.contains(' ')) "不能包含引号或空格" else null },

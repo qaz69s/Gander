@@ -1,6 +1,6 @@
 id=gander
 name=Gander
-version=v0.4.0
+version=v0.4.1
 versionCode=6
 author=community (based on Zakkaus/doona-android & daeuniverse/honk)
 description=Gander: root TUN proxy on the honk engine (Glassyiris/honk). No VpnService. App: Gander. API: http://127.0.0.1:9090

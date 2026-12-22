@@ -647,6 +647,18 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
         ) { Root.uiSet(kv, how.ifEmpty { null }) }
     }
 
+    /** API 地址：保存（运行中则重启），App 之后改连新地址 */
+    fun saveApi(v: String) {
+        val kv = mapOf("API" to v)
+        val how = if (modeRunning) "restart" else null
+        modeAct(if (how != null) "正在重启…" else "保存中…", kv, { if (how != null) "已保存并重启" else "已保存" }) {
+            val d = Root.uiSet(kv, how)
+            Api.resetCtl()
+            try { Api.ctlInfo(true) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e }
+            d
+        }
+    }
+
     var selfTest by mutableStateOf<List<SelfTestItem>?>(null)
     var selfTestMsg by mutableStateOf<String?>(null)
     fun runSelfTest() {
