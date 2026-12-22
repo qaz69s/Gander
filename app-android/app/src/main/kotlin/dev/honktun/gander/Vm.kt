@@ -714,6 +714,93 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
 
     fun setSettingAsync(kv: Map<String, String>, ok: String? = null) = viewModelScope.launch { if (setSetting(kv) && ok != null) say(ok) }
 
+    // ======================= Wi-Fi 自动启停 =======================
+
+    var ssids by mutableStateOf<List<String>>(emptyList())
+    var smart by mutableStateOf(SmartStatus())
+    var smartDetecting by mutableStateOf(false)
+    var smartError by mutableStateOf<String?>(null)
+    /** null = 未知；false = 模块太旧，没有 smart.sh */
+    var smartSupported by mutableStateOf<Boolean?>(null)
+    var smartBusy by mutableStateOf(false)
+
+    fun loadSmart() = viewModelScope.launch {
+        try {
+            val ok = Root.smartSupported()
+            smartSupported = ok
+            val sa = async { Root.readSettings() }
+            val la = async { if (ok) Root.ssidList() else emptyList() }
+            settingsMap = sa.await(); ssids = la.await(); settingsLoaded = true; smartError = null
+            if (!ok) return@launch
+            smartDetecting = true
+            launch { try { val x = Root.smartStatus(); if (x.net != null) smart = x } catch (_: Exception) { } }
+            try { smart = Root.smartStatus(true) } catch (_: Exception) { }
+            smartDetecting = false
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            smartDetecting = false
+            if (!settingsLoaded) smartError = "加载失败：" + err(e)
+        }
+    }
+
+    fun setSmart(on: Boolean) {
+        if (smartBusy) return
+        smartBusy = true
+        viewModelScope.launch {
+            try {
+                Root.smartEnable(on)
+                val kv = mapOf("SMART" to if (on) "1" else "0")
+                settingsMap = settingsMap + kv
+                modePage?.let { modePage = it.copy(settings = it.settings + kv) }
+                say(if (on) "已开启" else "已关闭")
+                smart = Root.smartStatus(true)
+                refreshStatus(true)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                say("设置未保存：" + err(e))
+            }
+            smartBusy = false
+        }
+    }
+
+    private fun refreshSmart() = viewModelScope.launch {
+        try {
+            smart = Root.smartStatus(true)
+            ssids = Root.ssidList()
+        } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e }
+    }
+
+    fun ssidAdd(v: String) {
+        if (v.isEmpty()) { say("请输入 SSID"); return }
+        if (v in ssids) { say("已在名单中"); return }
+        viewModelScope.launch {
+            val r = try { Root.ssidAdd(v) } catch (_: Exception) { null }
+            if (r?.optString("status") == "ok") { say("已添加 $v"); refreshSmart() } else say("添加失败")
+        }
+    }
+
+    fun ssidAddCurrent() {
+        if (smart.net != "wifi") { say("未连接 Wi-Fi"); return }
+        if (smart.ssid != null && smart.ssid in ssids) { say("已在名单中"); return }
+        viewModelScope.launch {
+            val r = try { Root.ssidAdd(null) } catch (_: Exception) { null }
+            if (r?.optString("status") == "ok") { say("已添加 " + (r.str("added") ?: "当前网络")); refreshSmart() }
+            else say(r?.str("message") ?: "读不到 Wi-Fi 名称")
+        }
+    }
+
+    var removingSsid by mutableStateOf<String?>(null)
+    fun ssidRemove(n: String) {
+        removingSsid = n
+        viewModelScope.launch {
+            try { Root.ssidRemove(n); say("已移除 $n"); refreshSmart().join() } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                say("移除失败")
+            }
+            removingSsid = null
+        }
+    }
+
     // ======================= 订阅与设置 =======================
 
     var providers by mutableStateOf<List<Provider>?>(null)

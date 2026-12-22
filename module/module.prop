@@ -1,6 +1,6 @@
 id=honk_tun
 name=honk TUN (Gander)
-version=v0.2.0
+version=v0.3.0
 versionCode=6
 author=community (based on Zakkaus/doona-android & daeuniverse/honk)
 description=Root TUN transparent proxy on honk's embedded engine (Glassyiris/honk main). No VpnService. Control app: Gander. Native API: http://127.0.0.1:9090

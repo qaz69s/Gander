@@ -135,7 +135,7 @@ enum class Tab(val icon: ImageVector, val label: String) {
 }
 
 /** 设置下的子页面 */
-enum class Sub { Mode, More, Log, Editor, Subs }
+enum class Sub { Mode, Smart, More, Log, Editor, Subs }
 
 /** 启动阶段 */
 private sealed interface Boot {
@@ -344,6 +344,7 @@ private fun GanderApp(act: MainActivity, vm: AppVm = viewModel()) {
         ) { r ->
             when (r.sub) {
                 Sub.Mode -> ModeScreen(vm, focusApps) { back() }
+                Sub.Smart -> SmartScreen(vm) { back() }
                 Sub.More -> MoreScreen(vm, openSub = { open(it) }, openUrl = { act.openUrl(it) }) { back() }
                 Sub.Log -> LogsScreen(vm) { back() }
                 Sub.Editor -> EditorScreen(vm) { back() }

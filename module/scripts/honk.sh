@@ -181,6 +181,8 @@ case "$1" in
   start)
     running && { echo "already running"; exit 0; }
     mkdir -p "$RUN"
+    # 手动 / 开机 / 自动启停的启动都解除「自动启停暂停」
+    rm -f "$RUN/smart.paused"
     kill_all
     : > "$LOG"
     net_down

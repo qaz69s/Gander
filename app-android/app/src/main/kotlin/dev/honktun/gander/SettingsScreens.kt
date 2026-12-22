@@ -100,6 +100,8 @@ fun SettingsScreen(vm: AppVm, open: (Sub) -> Unit, openModeApps: () -> Unit) {
         SettingsCard {
             SwitchRow("开机自启", null, s["ENABLE"] != "0", mp != null && vm.modeBusy.isEmpty()) { vm.modeSave(mapOf("ENABLE" to if (it) "1" else "0"), "") }
             InsetDivider()
+            NavRow("Wi‑Fi 智能启停", null, if (s["SMART"] == "1") "已启用" else "未启用") { open(Sub.Smart) }
+            InsetDivider()
             NavRow("日志与诊断") { open(Sub.Log) }
             InsetDivider()
             NavRow("通用设置") { open(Sub.More) }
@@ -461,6 +463,126 @@ private fun AppsSheet(vm: AppVm, whitelist: Boolean, onDismiss: () -> Unit) {
         PrimaryButton("保存名单", enabled = apps != null, busy = vm.appsSaving) { vm.saveApps(picked.toList(), onDismiss) }
     }
 }
+
+// ======================= Wi-Fi 智能启停（smart.sh，移植自 Clarity） =======================
+
+@Composable
+fun SmartScreen(vm: AppVm, onBack: () -> Unit) {
+    LaunchedEffect(Unit) { vm.loadSmart() }
+    var sheet by remember { mutableStateOf<String?>(null) }   // cell | nonet | debounce
+    var input by remember { mutableStateOf("") }
+    val S = vm.settingsMap
+    val on = S["SMART"] == "1"
+
+    RiseColumn(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Dim.Page).padding(bottom = 32.dp)) {
+        SubHeader("智能启停", onBack) {
+            OrangeSwitch(on, vm.settingsLoaded && vm.smartSupported == true && !vm.smartBusy) { v -> vm.setSmart(v) }
+        }
+        if (!vm.settingsLoaded) {
+            if (vm.smartError != null) Note(vm.smartError!!, "err") else EmptyCard("正在读取…")
+        } else if (vm.smartSupported == false) {
+            Note("模块太旧，请先更新模块", "warn")
+        } else {
+
+        // ---- 当前网络 ----
+        val s = vm.smart
+        val net = mapOf("wifi" to "Wi-Fi", "cellular" to "移动数据", "none" to "无网络", "unknown" to "无法识别网络")
+        var title: String
+        var desc: String? = null
+        var icon = Glyph.Wifi
+        var tag: Pair<String, Boolean>? = null
+        if (vm.smartDetecting && s.net == null) { title = "正在识别网络…" }
+        else if (s.net == "wifi") {
+            title = s.ssid ?: "已连接 Wi-Fi"
+            if (s.ssid == null) desc = "读不到 SSID，可手动添加" else tag = (if (s.inList) "名单内" else "名单外") to s.inList
+        } else { title = net[s.net] ?: "网络未知"; icon = if (s.net == "cellular") Glyph.Cell else Glyph.WifiOff }
+        if (desc == null) {
+            val dec = mapOf("start" to "启动代理", "stop" to "暂停代理", "keep" to "保持现状")
+            desc = if (!on) "未启用" else "判定：" + (dec[s.would] ?: "保持现状") + (s.reason?.let { " · 上次$it" } ?: "")
+            if (on && s.daemon == false) desc = "守护未运行，请重开开关"
+        }
+        BentoCard(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(OrangeSoft), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, Modifier.size(22.dp), tint = Orange)
+                }
+                SpacerW(12.dp)
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, Modifier.weight(1f, fill = false), color = Ink, fontSize = Type.CardTitle, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        tag?.let { SpacerW(6.dp); if (it.second) Tag(it.first, GreenSoft, Green) else Tag(it.first, OrangeSoft, Orange) }
+                    }
+                    Text(desc ?: "", color = Gray, fontSize = Type.Small, maxLines = 2)
+                }
+            }
+        }
+
+        // ---- 命中动作 ----
+        val mode = if (S["SMART_MODE"] == "start_on_match") "start_on_match" else "stop_on_match"
+        SectionTitle("连上名单内 Wi-Fi 时")
+        val modes = listOf("stop_on_match", "start_on_match")
+        Segmented(listOf("暂停代理", "启动代理"), modes.indexOf(mode)) { i ->
+            val v = modes[i]
+            vm.setSettingAsync(mapOf("SMART_MODE" to v), if (v == "stop_on_match") "名单内暂停" else "仅名单内启动")
+        }
+        SpacerH(8.dp)
+        Note(if (mode == "stop_on_match") "名单外的 Wi-Fi 启动代理" else "名单外的 Wi-Fi 暂停代理")
+
+        // ---- Wi-Fi 名单 ----
+        SectionTitle("Wi-Fi 名单", "＋ 当前网络") { vm.ssidAddCurrent() }
+        Box(Modifier.fillMaxWidth().animateContentSize(Motion.tween(Motion.BASE))) { SettingsCard {
+            vm.ssids.forEachIndexed { i, n ->
+                if (i > 0) InsetDivider()
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 50.dp).pulseAlpha(vm.removingSsid == n, 0.25f, 900, rest = 0.4f).enterRise(0, Motion.BASE, 6.dp).padding(start = Dim.RowPadH, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(n, Modifier.weight(1f, fill = false), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (n == s.ssid) { SpacerW(6.dp); Tag("当前", OrangeSoft, Orange) }
+                    }
+                    Box(Modifier.size(36.dp).pressable(CircleShape, Color.Transparent, 0.9f, enabled = vm.removingSsid == null) { vm.ssidRemove(n) }, contentAlignment = Alignment.Center) {
+                        Icon(Glyph.Close, "移除 $n", Modifier.size(15.dp), tint = Gray)
+                    }
+                }
+            }
+            if (vm.ssids.isNotEmpty()) InsetDivider()
+            Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = Dim.RowPadH, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    if (input.isEmpty()) Text("SSID，支持 前缀* / *后缀", color = Gray, fontSize = 14.sp, maxLines = 1)
+                    BasicTextField(input, { input = it }, singleLine = true, textStyle = TextStyle(color = Ink, fontSize = 14.sp), cursorBrush = SolidColor(Orange), modifier = Modifier.fillMaxWidth())
+                }
+                Text(
+                    "添加",
+                    Modifier.pressable(RoundedCornerShape(10.dp), Orange, 0.95f) { val v = input.trim(); vm.ssidAdd(v); if (v.isNotEmpty() && v !in vm.ssids) input = "" }.padding(horizontal = 12.dp, vertical = 6.dp),
+                    color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                )
+            }
+        } }
+
+        // ---- 其他网络 ----
+        SectionTitle("其他网络")
+        SettingsCard {
+            NavRow("移动数据", null, actLabel(S["SMART_ON_CELLULAR"] ?: "start")) { sheet = "cell" }
+            InsetDivider()
+            NavRow("无网络", null, actLabel(S["SMART_ON_NO_NET"] ?: "keep")) { sheet = "nonet" }
+            InsetDivider()
+            NavRow("切换防抖", null, (S["SMART_DEBOUNCE"] ?: "3") + " 秒") { sheet = "debounce" }
+        }
+        SpacerH(Dim.Gap)
+        Note("手动启停保持到下次切换网络。SSID 可被仿冒，勿作安全策略。")
+        }
+    }
+
+    when (sheet) {
+        "cell" -> PickSheet("移动数据时", ACT, S["SMART_ON_CELLULAR"] ?: "start", onDismiss = { sheet = null }) { vm.setSettingAsync(mapOf("SMART_ON_CELLULAR" to it)) }
+        "nonet" -> PickSheet("无网络时", ACT, S["SMART_ON_NO_NET"] ?: "keep", onDismiss = { sheet = null }) { vm.setSettingAsync(mapOf("SMART_ON_NO_NET" to it)) }
+        "debounce" -> NumberSheet("切换防抖", S["SMART_DEBOUNCE"]?.toIntOrNull() ?: 3, 1, 60, "秒", onDismiss = { sheet = null }) { vm.setSettingAsync(mapOf("SMART_DEBOUNCE" to it.toString())) }
+    }
+}
+
+private val ACT = listOf(Triple("start", "启动代理", null), Triple("stop", "暂停代理", null), Triple("keep", "保持现状", null))
+private fun actLabel(v: String) = ACT.firstOrNull { it.first == v }?.second ?: "保持现状"
 
 // ======================= 通用设置 =======================
 

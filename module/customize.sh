@@ -18,6 +18,7 @@ done
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 set_perm "$MODPATH/bin/honk-tund" 0 0 0755
 set_perm "$MODPATH/scripts/honk.sh" 0 0 0755
+set_perm "$MODPATH/scripts/smart.sh" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/action.sh" 0 0 0755
 set_perm_recursive "$HONK_DIR" 0 0 0755 0600

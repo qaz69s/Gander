@@ -186,11 +186,34 @@ object Root {
     suspend fun stop() = exec("sh $SH stop", 60_000)
     suspend fun restart() = exec("sh $SH restart", 120_000)
 
-    /** 打开 App 时预读状态和设置 */
+    /** 打开 App 时预读状态和设置，顺带拉起 Wi-Fi 自动启停守护（未开启时脚本什么都不做） */
     fun warmup() {
+        scope.launch { try { rx("[ -f $SMART ] && sh $SMART ensure; true", 15_000) } catch (_: Exception) { } }
         scope.launch { try { status() } catch (_: Exception) { } }
         scope.launch { try { readSettings() } catch (_: Exception) { } }
     }
+
+    // ------------------------------------------------------------ Wi-Fi 自动启停（smart.sh）
+
+    val SMART get() = "$MOD/scripts/smart.sh"
+
+    /** 模块里有没有 smart.sh（旧模块没有） */
+    suspend fun smartSupported(): Boolean = rexec("[ -f $SMART ] && echo 1 || echo 0", 10_000).out.trim() == "1"
+
+    suspend fun smartStatus(fresh: Boolean = false): SmartStatus =
+        SmartStatus.from(parseObj(rexec("sh $SMART status --json", 4000, 20_000, fresh).out))
+
+    /** SMART 开关：写 settings.conf，然后拉起 / 结束守护（结束时解除它造成的暂停） */
+    suspend fun smartEnable(on: Boolean) {
+        writeSettings(mapOf("SMART" to if (on) "1" else "0"))
+        val r = exec("sh $SMART " + if (on) "ensure" else "kill", 60_000)
+        if (on && r.code != 0) throw Exception("守护未启动")
+    }
+
+    suspend fun ssidList(): List<String> = parseArr(rx("sh $SMART ssid list --json").out).strings()
+    suspend fun ssidAdd(name: String?): JSONObject? =
+        parseObj(exec("sh $SMART ssid add " + (if (!name.isNullOrEmpty()) q(name) + " " else "") + "--json").out)
+    suspend fun ssidRemove(name: String): JSONObject? = parseObj(exec("sh $SMART ssid remove ${q(name)} --json").out)
 
     // ------------------------------------------------------------ settings.conf
 
@@ -1163,6 +1186,29 @@ data class Conn(
 }
 
 data class ConnSnapshot(val downTotal: Long, val upTotal: Long, val memory: Long, val conns: List<Conn>)
+
+/** smart.sh status --json */
+data class SmartStatus(
+    val net: String? = null,
+    val ssid: String? = null,
+    val inList: Boolean = false,
+    val would: String? = null,
+    val reason: String? = null,
+    val daemon: Boolean? = null,
+    val paused: Boolean = false,
+) {
+    companion object {
+        fun from(o: JSONObject?): SmartStatus = if (o == null) SmartStatus() else SmartStatus(
+            net = o.str("net")?.takeIf { it.isNotEmpty() },
+            ssid = o.str("ssid")?.takeIf { it.isNotEmpty() },
+            inList = o.optBoolean("in_list", false),
+            would = o.str("would"),
+            reason = o.str("reason")?.takeIf { it.isNotEmpty() },
+            daemon = if (o.has("daemon") && !o.isNull("daemon")) o.optBoolean("daemon") else null,
+            paused = o.optBoolean("paused", false),
+        )
+    }
+}
 
 data class Backup(val id: String, val size: Long, val time: String)
 data class SelfTestItem(val k: String, val v: String, val lv: String)
