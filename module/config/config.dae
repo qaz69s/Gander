@@ -1,8 +1,8 @@
-# honk TUN 模块配置（dae 语法）。基于 doona-android 的初始配置 + 「国内直连」模板。
-# 1) 把下面 subscription 里的链接换成你的订阅；2) su -c /data/adb/modules/honk_tun/scripts/honk.sh restart
+# Gander 模块配置（dae 语法）。基于 doona-android 的初始配置 + 「国内直连」模板。
+# 1) 把下面 subscription 里的链接换成你的订阅；2) su -c /data/adb/modules/gander/scripts/gander.sh restart
 
 global {
-    data_dir: '/data/adb/honk/data'
+    data_dir: '/data/adb/gander/data'
     nfqueue_enable: false
     dial_mode: domain
     preconnect_node_count: 0
@@ -91,6 +91,8 @@ routing {
     # AI services.
     domain(geosite:openai, geosite:anthropic) -> ai
     # Mainland China.
+    # LAN / private addresses (reach the engine when settings.conf LAN_PROXY=1).
+    dip(geoip:private) -> direct
     domain(geosite:cn) -> direct
     dip(geoip:cn) -> direct
     fallback: proxy

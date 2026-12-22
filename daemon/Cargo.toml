@@ -1,5 +1,5 @@
 [package]
-name = "honk-tund"
+name = "gander-tund"
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0-only"
@@ -7,20 +7,20 @@ publish = false
 description = "Root TUN daemon for Android (Magisk/KernelSU module): runs honk's embedded engine on a kernel TUN device, no VpnService."
 
 [[bin]]
-name = "honk-tund"
+name = "gander-tund"
 path = "src/main.rs"
 
 [dependencies]
-# Same revision and features as doona-android's doona-core, so the engine behaves identically.
-honk-core = { git = "https://github.com/Glassyiris/honk", rev = "be5883166c6c5cab5e33eb66592855d17e2a6505", default-features = false, features = ["embedded", "rprx"] }
-honk-outbound = { git = "https://github.com/Glassyiris/honk", rev = "be5883166c6c5cab5e33eb66592855d17e2a6505" }
+# Glassyiris/honk main (2026-12-20, #639). Features: embedded (native API + socket protect) and rprx.
+honk-core = { git = "https://github.com/Glassyiris/honk", rev = "319adcd96067c8d52dd9a28385d7964856784703", default-features = false, features = ["embedded", "rprx"] }
+honk-outbound = { git = "https://github.com/Glassyiris/honk", rev = "319adcd96067c8d52dd9a28385d7964856784703" }
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "macros", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "macros", "sync", "time"] }
 libc = "0.2"
 anyhow = "1"
 log = "0.4"
 # Same version as honk-core's (bundled SQLite is unified): clears the config revisions for --reseed.
-rusqlite = { version = "0.41", default-features = false }
+rusqlite = { version = "0.43", default-features = false }
 
 [profile.release]
 opt-level = "s"
@@ -37,12 +37,14 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.quiche]
 opt-level = 3
-[profile.release.package.ring]
-opt-level = 3
-[profile.release.package.aes-gcm]
-opt-level = 3
-[profile.release.package.chacha20poly1305]
-opt-level = 3
+# Same per-package levels as upstream's workspace (honk-core O2 needs explicit symbol stripping on Cargo 1.100).
+[profile.release.package.honk-matcher]
+opt-level = 2
+[profile.release.package.honk-dns]
+opt-level = 2
+[profile.release.package.honk-core]
+opt-level = 2
+strip = "symbols"
 
 # honk's REALITY hooks in its boring-sys fork (git deps don't carry honk's workspace patch).
 [patch.crates-io]

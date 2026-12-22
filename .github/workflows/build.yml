@@ -1,23 +1,42 @@
-# One workflow for everything: the module zip, then Honk Box with that zip bundled as an asset,
-# so every honkbox-apk artifact carries a matching module (one-tap install in the app).
+# One workflow for everything: the gander module zip (gander-tund + scripts), then Gander with that zip
+# bundled as assets/module.zip (one-tap install / update in the app).
+# Every push and PR builds; only a push to main publishes a gander-b<run_number> release, which the
+# app's 「检查更新」 reads (Updater.kt parses the body fields app= / module= / module_version=).
 name: build
 on:
   push:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
+    # Same-repo PRs are already built by their push event; build PRs from forks only.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
+    outputs:
+      module_code: ${{ steps.ver.outputs.code }}
+      module_version: ${{ steps.ver.outputs.version }}
+      engine: ${{ steps.ver.outputs.engine }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # module version = number of commits touching module/ or daemon/
 
-      # The core (honk-tund) only rebuilds when daemon/ changes; app / script-only pushes reuse the cached binary.
-      - name: Cached honk-tund
+      # The core (gander-tund) only rebuilds when daemon/ changes; app / script-only pushes reuse the cached binary.
+      - name: Cached gander-tund
         id: core
         uses: actions/cache@v4
         with:
-          path: daemon/target/aarch64-linux-android/release/honk-tund
-          key: honk-tund-${{ hashFiles('daemon/**', '!daemon/target/**') }}
+          path: daemon/target/aarch64-linux-android/release/gander-tund
+          key: gander-tund-${{ hashFiles('daemon/**', '!daemon/target/**') }}
 
       - name: Host deps (BoringSSL needs cmake + libclang)
         if: steps.core.outputs.cache-hit != 'true'
@@ -40,11 +59,11 @@ jobs:
         with:
           workspaces: daemon
 
-      - name: Build honk-tund (arm64)
+      - name: Build gander-tund (arm64)
         if: steps.core.outputs.cache-hit != 'true'
         working-directory: daemon
         # boring-sys runs bindgen, which needs the target's API level (same as doona-android).
-        run: env "BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android=--target=aarch64-linux-android31" cargo ndk -t arm64-v8a --platform 31 build --release --bin honk-tund
+        run: env "BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android=--target=aarch64-linux-android31" cargo ndk -t arm64-v8a --platform 31 build --release --bin gander-tund
 
       - name: Geo data (MetaCubeX)
         run: |
@@ -53,14 +72,29 @@ jobs:
           curl -fsSL -o module/geo/geoip.dat   $base/geoip.dat
           curl -fsSL -o module/geo/geosite.dat $base/geosite.dat
 
+      # Module version: base from module.prop + commit count of module/ and daemon/, so it only grows when the
+      # module or the engine changed (an app-only push does not ask for a module update and a reboot).
+      - name: Stamp module version
+        id: ver
+        run: |
+          n=$(git rev-list --count HEAD -- module daemon)
+          sha=$(git log -1 --format=%h -- module daemon)
+          base=$(sed -n 's/^version=//p' module/module.prop | tr -d '\r')
+          code=$((100000 + n))
+          version="$base-m$n-$sha"
+          sed -i "s/^versionCode=.*/versionCode=$code/; s/^version=.*/version=$version/" module/module.prop
+          engine=$(grep -oP 'honk-core = \{ git = "[^"]+", rev = "\K[0-9a-f]{40}' daemon/Cargo.toml)
+          { echo "code=$code"; echo "version=$version"; echo "engine=${engine:0:12}"; } >> "$GITHUB_OUTPUT"
+          cat module/module.prop
+
       - name: Package Magisk/KernelSU zip
         run: |
           mkdir -p module/bin module/META-INF/com/google/android
-          cp daemon/target/aarch64-linux-android/release/honk-tund module/bin/
+          cp daemon/target/aarch64-linux-android/release/gander-tund module/bin/
           # Ship the NDK C++ runtime when the daemon needs it (else: CANNOT LINK EXECUTABLE ... libc++_shared.so).
           RE="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          "$RE" -d module/bin/honk-tund | grep NEEDED
-          for lib in $("$RE" -d module/bin/honk-tund | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
+          "$RE" -d module/bin/gander-tund | grep NEEDED
+          for lib in $("$RE" -d module/bin/gander-tund | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
             f="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/$lib"
             if [ -f "$f" ]; then echo "bundling $lib"; cp "$f" module/bin/; fi
           done
@@ -68,12 +102,12 @@ jobs:
           curl -fsSL -o module/META-INF/com/google/android/update-binary \
             https://raw.githubusercontent.com/topjohnwu/Magisk/master/scripts/module_installer.sh
           echo "#MAGISK" > module/META-INF/com/google/android/updater-script
-          cd module && zip -r9 ../honk_tun-arm64.zip . -x '*.gitkeep'
+          cd module && zip -r9 ../gander-module-arm64.zip . -x '*.gitkeep'
 
       - uses: actions/upload-artifact@v4
         with:
-          name: honk_tun-arm64
-          path: honk_tun-arm64.zip
+          name: gander-module-arm64
+          path: gander-module-arm64.zip
 
   apk:
     needs: build
@@ -82,18 +116,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The artifact is honk_tun-arm64.zip inside the artifact zip; download-artifact unpacks the outer one,
-      # leaving the real flashable zip, which goes into the APK as assets/honk_tun.zip (stored, not recompressed).
+      # The artifact is gander-module-arm64.zip inside the artifact zip; download-artifact unpacks the outer one,
+      # leaving the real flashable zip, which goes into the APK as assets/module.zip (stored, not recompressed).
+      # Its (stamped) module.prop replaces the repo's, so BuildConfig.MODULE_* match the bundled module.
       - uses: actions/download-artifact@v4
         with:
-          name: honk_tun-arm64
+          name: gander-module-arm64
           path: module-dl
 
       - name: Bundle module into assets
         run: |
           mkdir -p app-android/app/src/main/assets
-          cp module-dl/honk_tun-arm64.zip app-android/app/src/main/assets/honk_tun.zip
-          unzip -p app-android/app/src/main/assets/honk_tun.zip module.prop
+          cp module-dl/gander-module-arm64.zip app-android/app/src/main/assets/module.zip
+          unzip -p module-dl/gander-module-arm64.zip module.prop > module/module.prop
+          cat module/module.prop
           ls -l app-android/app/src/main/assets
 
       - uses: actions/setup-java@v4
@@ -106,21 +142,66 @@ jobs:
       - name: Android platform 37.1 (material3 1.5 needs it)
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" > /dev/null
 
-      - name: Unit tests (config 覆写)
+      # Optional own signing key: repository secrets GANDER_KEYSTORE_B64 (base64 of a .jks), GANDER_KEYSTORE_PASSWORD,
+      # GANDER_KEY_ALIAS, GANDER_KEY_PASSWORD. Without them the APK is signed with the runner's throwaway debug key,
+      # and each build has a different signature (an update over the previous one fails until the key is fixed).
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.GANDER_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/gander.jks"
+            echo "GANDER_KEYSTORE=$RUNNER_TEMP/gander.jks" >> "$GITHUB_ENV"
+            echo "using the repository signing key"
+          else
+            echo "no GANDER_KEYSTORE_B64 secret: debug-signed"
+          fi
+
+      - name: Unit tests (覆写 / 配置应用 / 脱敏)
         working-directory: app-android
         run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
 
-      - name: Build Honk Box (release, debug-signed)
+      - name: Build Gander (release)
         working-directory: app-android
+        env:
+          GANDER_BUILD: ${{ github.run_number }}
+          GANDER_KEYSTORE_PASSWORD: ${{ secrets.GANDER_KEYSTORE_PASSWORD }}
+          GANDER_KEY_ALIAS: ${{ secrets.GANDER_KEY_ALIAS }}
+          GANDER_KEY_PASSWORD: ${{ secrets.GANDER_KEY_PASSWORD }}
         run: ./gradlew --no-daemon --stacktrace :app:assembleRelease
 
-      - name: Collect APK
+      - name: Collect release files
+        id: out
         run: |
-          cp app-android/app/build/outputs/apk/release/app-release.apk honkbox-release.apk
-          unzip -lv honkbox-release.apk assets/honk_tun.zip
-          ls -l honkbox-release.apk
+          echo "app=$((3000000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+          mkdir -p out
+          cp app-android/app/build/outputs/apk/release/app-release.apk out/Gander.apk
+          cp module-dl/gander-module-arm64.zip out/gander-module.zip
+          unzip -lv out/Gander.apk assets/module.zip
+          ls -l out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: honkbox-apk
-          path: honkbox-release.apk
+          name: Gander
+          path: out/*
+
+      # Every push to main publishes gander-b<run_number> (never marked latest); the app compares app= with its
+      # versionCode (3000000 + run_number) and module= with the installed module's versionCode.
+      - name: Publish release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: gander-b${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Gander b${{ github.run_number }}
+          make_latest: false
+          body: |
+            app=${{ steps.out.outputs.app }}
+            module=${{ needs.build.outputs.module_code }}
+            module_version=${{ needs.build.outputs.module_version }}
+            engine=honk@${{ needs.build.outputs.engine }}
+            branch=${{ github.ref_name }}
+            commit=${{ github.sha }}
+          files: |
+            out/Gander.apk
+            out/gander-module.zip

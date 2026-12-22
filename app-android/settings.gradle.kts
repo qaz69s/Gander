@@ -17,5 +17,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "clarity"
+rootProject.name = "gander"
 include(":app")
