@@ -23,7 +23,7 @@ data class ExitInfo(val name: String, val badge: String, val badgeKey: String?, 
 
 /**
  * 全局 ViewModel：各页面的状态都在这里（切换标签页不丢，速率历史跨页面保留）。
- * 移植自 Clarity 的 Vm；数据来自 gander-tund 的原生 API 和模块的 gander.sh（见 Backend.kt）。
+ * 数据来自 gander-tund 的原生 API 和模块的 gander.sh（见 Backend.kt）。
  */
 class AppVm(private val app: Application) : AndroidViewModel(app) {
 

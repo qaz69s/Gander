@@ -648,7 +648,7 @@ fun InputField(value: String, placeholder: String, modifier: Modifier = Modifier
     }
 }
 
-// ---- 地区徽标（取自 Honk Box，叠加 Clarity 原来的地区词表） ----
+// ---- 地区徽标 ----
 
 private val countryWords = listOf(
     "HK" to listOf("香港", "港", "Hong Kong", "HongKong"),
@@ -695,7 +695,7 @@ fun regionOf(name: String, type: String?): String {
     return name.replace(Regex("[^A-Za-z0-9\\u4e00-\\u9fa5]"), "").take(2).uppercase(Locale.ROOT).ifEmpty { "?" }
 }
 
-// ---- 延迟：Clarity 语义（-1 = 直连，0 = 超时，null = 未测） ----
+// ---- 延迟（-1 = 直连，0 = 超时，null = 未测） ----
 
 fun delayColor(ms: Int?): Color = when {
     ms == null -> Gray

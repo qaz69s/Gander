@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# smart.sh — 按 Wi-Fi 自动启停（移植自 Clarity 的 smart.sh）
+# smart.sh — 按 Wi-Fi 自动启停
 #   smart.sh daemon                 守护循环（service.sh / App 拉起）
 #   smart.sh ensure | kill          拉起 / 结束守护（kill 会解除它造成的暂停）
 #   smart.sh status [--json]        当前网络、规则判定、上次动作

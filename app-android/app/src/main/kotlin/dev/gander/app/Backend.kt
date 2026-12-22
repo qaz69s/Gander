@@ -25,7 +25,7 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /*
- * Backend（Clarity 的同名结构，改为 honk）：
+ * Backend：
  *  - Root：su（常驻 root shell 池 ShellPool）只做启停（模块的 gander.sh）、settings.conf、配置文件与日志；
  *  - Api：直接用 HTTP 访问 gander-tund 的原生 API（/api/v1/...），把节点 / 策略组 / 连接 / 订阅
  *    转成界面原来使用的形状（Clash 风格的 proxies / providers / connections），界面层基本不用改；
@@ -415,7 +415,7 @@ object Root {
 
     suspend fun appsSave(pkgs: List<String>) = writeSettings(mapOf("APP_LIST" to pkgs.distinct().joinToString(" ")))
 
-    /** 策略组图标的 root 下载（Clarity 用模块的 icon.sh）；honk 模块没有，界面直接下载 */
+    /** 策略组图标的 root 下载：模块没有 icon.sh，界面直接下载 */
     @Suppress("UNUSED_PARAMETER", "RedundantSuspendModifier")
     suspend fun iconData(url: String): ByteArray? = null
 }

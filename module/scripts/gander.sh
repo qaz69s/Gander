@@ -224,7 +224,7 @@ port_holder() {
   echo "${pid:-0} ${name:-未知进程}"
 }
 
-# 启动前确保 API 端口空闲：残留的 gander-tund / honk-tund 直接杀掉；别的程序（如 Clarity 的 mihomo）占着就报错
+# 启动前确保 API 端口空闲：残留的 gander-tund / honk-tund 直接杀掉；别的程序占着就报错
 api_port_free() {
   [ "$API" = off ] && return 0
   port=${API##*:}

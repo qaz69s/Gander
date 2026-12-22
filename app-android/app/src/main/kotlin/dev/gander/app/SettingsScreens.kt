@@ -398,7 +398,7 @@ fun ModeScreen(vm: AppVm, focusApps: Boolean, onBack: () -> Unit) {
             onDismiss = { sheet = null },
         ) { sheet = null; vm.modeSave(mapOf("DNS" to it), "restart") }
         sh == "api" -> TextSheet(
-            "API 地址", initial = S["API"] ?: "127.0.0.1:9090", placeholder = "127.0.0.1:9090", desc = "端口被占用（如 Clarity）时换一个",
+            "API 地址", initial = S["API"] ?: "127.0.0.1:9090", placeholder = "127.0.0.1:9090", desc = "端口被其他程序占用时换一个",
             validate = { v ->
                 val m = Regex("^(127\\.0\\.0\\.1|0\\.0\\.0\\.0):(\\d{1,5})$").find(v)
                 val port = m?.groupValues?.get(2)?.toIntOrNull()
@@ -473,7 +473,7 @@ private fun AppsSheet(vm: AppVm, whitelist: Boolean, onDismiss: () -> Unit) {
     }
 }
 
-// ======================= Wi-Fi 智能启停（smart.sh，移植自 Clarity） =======================
+// ======================= Wi-Fi 智能启停（smart.sh） =======================
 
 @Composable
 fun SmartScreen(vm: AppVm, onBack: () -> Unit) {

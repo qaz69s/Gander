@@ -13,7 +13,7 @@ val moduleVersionCode: Int = moduleProp.getProperty("versionCode").trim().toInt(
 // CI 构建号（GitHub Actions run_number）；本地编译为 0。App 内「检查更新」按它比较新旧
 val buildNum: Int = System.getenv("GANDER_BUILD")?.toIntOrNull() ?: 0
 // 更新来源仓库（发布 gander-b<构建号> release 的仓库）
-val updateRepo: String = System.getenv("GITHUB_REPOSITORY") ?: "qaz69s/honk-tun"
+val updateRepo: String = System.getenv("GITHUB_REPOSITORY") ?: "qaz69s/Gander"
 
 android {
     namespace = "dev.gander.app"

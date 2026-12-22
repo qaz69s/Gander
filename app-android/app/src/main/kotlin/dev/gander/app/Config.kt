@@ -225,7 +225,7 @@ fun basicConfigCheck(text: String): String? {
 
 // ---- 订阅管理: 每个订阅是一份完整 dae 配置的链接，可存多个，一个在用 ----
 
-/** One saved config URL (Clarity's 托管订阅). Times are epoch seconds; traffic from `subscription-userinfo`. */
+/** One saved config URL (托管订阅). Times are epoch seconds; traffic from `subscription-userinfo`. */
 data class HostedRec(
     val id: String,
     val url: String,
