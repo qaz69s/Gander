@@ -60,6 +60,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -555,7 +560,7 @@ fun ConnsScreen(vm: AppVm) {
     val ql = q.trim().lowercase()
     val filtered = list.filter { c ->
         (cat == "all" || c.kind == cat) && (ql.isEmpty() ||
-            listOf(c.hostText, c.dstIp, c.srcIp, vm.appOf(c), c.processPath, c.ruleText, c.chains.joinToString(" ")).joinToString(" ").lowercase().contains(ql))
+            listOf(c.hostText, c.dstIp, c.srcIp, vm.appOf(c), vm.appInfoOf(c)?.pkg ?: "", c.processPath, c.ruleText, c.chains.joinToString(" ")).joinToString(" ").lowercase().contains(ql))
     }
     // 手指在列表上时保持顺序（不在点按下跳动），否则按速率排
     var order by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -649,7 +654,7 @@ fun ConnsScreen(vm: AppVm) {
                     "类型" to listOf(c.type, c.network).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "—" },
                     "规则" to c.ruleText.ifEmpty { "—" },
                     "链路" to c.chains.reversed().joinToString(" › ").ifEmpty { "—" },
-                    "应用" to vm.appOf(c).ifEmpty { "—" },
+                    "应用" to vm.appOf(c).ifEmpty { "—" } + (vm.appInfoOf(c)?.pkg?.let { "（$it）" } ?: ""),
                     "流量" to "↑ ${fmtBytes(c.upload)}  ↓ ${fmtBytes(c.download)}",
                     "开始" to (parseIso(c.start)?.let { java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.CHINA).format(java.util.Date(it)) } ?: "—"),
                 )
@@ -661,42 +666,59 @@ fun ConnsScreen(vm: AppVm) {
     }
 }
 
-/** 一条连接：主机 · 下载速率，下面是分流标签 + 出口 · 规则 · 进程 */
+/** 一条连接：左边应用图标；主机（或 ip:端口）；直连 / 代理标签 + 应用 · TCP/UDP；右边实时速率和断开按钮 */
 @Composable
 private fun ConnRow(vm: AppVm, c: Conn, first: Boolean, last: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val k = c.kind
-    val tag = c.chains.lastOrNull() ?: ""
-    val exit = c.chains.firstOrNull() ?: ""
-    val bits = listOfNotNull(exit.takeIf { it.isNotEmpty() && it != tag }, c.ruleText.takeIf { it.isNotEmpty() }, vm.appOf(c).takeIf { it.isNotEmpty() })
+    val app = vm.appInfoOf(c)
+    val name = vm.appOf(c)
+    val sub = listOf(name, c.network.uppercase()).filter { it.isNotEmpty() }.joinToString(" · ")
     // .conn:active scale(.985)
     Column(modifier.fillMaxWidth().pressable(segmentShape(first, last), Card, 0.985f, onClick = onClick)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(c.hostText, Modifier.weight(1f), color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                SpacerW(8.dp)
-                // 有流量时显示实时速率，空闲时显示累计流量（避免一排 0 B/s）
-                val v = vm.connSpeeds[c.id] ?: 0.0
-                val active = v >= 1.0
-                val sp = when {
-                    k == "reject" -> "已拦截"
-                    active -> fmtSpeed(v).let { "↓ ${it.first} ${it.second}" }
-                    else -> fmtBytes(c.download + c.upload)
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            AppIconTile(app)
+            SpacerW(10.dp)
+            Column(Modifier.weight(1f)) {
+                Text(c.hostText, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                SpacerH(3.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    when (k) {
+                        "reject" -> Tag("拦截", RedSoft, Red)
+                        "direct" -> Tag("直连", GreenSoft, Green)
+                        else -> Tag("代理", OrangeSoft, Orange)
+                    }
+                    if (sub.isNotEmpty()) {
+                        SpacerW(6.dp)
+                        Text(sub, color = Gray, fontSize = Type.Small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                Text(sp, color = if (k == "reject") Red else if (active) Ink else Gray, fontSize = 12.sp, maxLines = 1)
             }
-            SpacerH(3.dp)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                when (k) {
-                    "reject" -> Tag("REJECT", RedSoft, Red)
-                    "direct" -> Tag(tag.ifEmpty { "DIRECT" }, GreenSoft, Green)
-                    else -> Tag(tag.ifEmpty { "代理" }, OrangeSoft, Orange)
-                }
-                if (bits.isNotEmpty()) {
-                    SpacerW(6.dp)
-                    Text(bits.joinToString(" · "), color = Gray, fontSize = Type.Small, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+            SpacerW(8.dp)
+            val v = vm.connSpeeds[c.id] ?: 0.0
+            Text(fmtSpeed(v).let { "${it.first} ${it.second}" }, color = if (v >= 1.0) Ink else Gray, fontSize = 12.sp, maxLines = 1)
+            Box(Modifier.size(36.dp).clip(CircleShape).clickable { vm.closeConn(c.id) }, contentAlignment = Alignment.Center) {
+                Icon(Glyph.Close, "断开", Modifier.size(14.dp), tint = Gray)
             }
         }
-        if (!last) Box(Modifier.padding(horizontal = 14.dp)) { Divider() }
+        if (!last) Box(Modifier.padding(start = 58.dp, end = 14.dp)) { Divider() }
+    }
+}
+
+/** 圆角应用图标；root / 系统 / 未识别的连接用通用图标 */
+@Composable
+private fun AppIconTile(app: ConnApps.App?) {
+    val ctx = LocalContext.current
+    val pkg = app?.pkg
+    val bmp by produceState(pkg?.let { ConnApps.cachedIcon(it) }, pkg) {
+        if (pkg != null && value == null) value = withContext(Dispatchers.IO) { ConnApps.loadIcon(ctx, pkg) }
+    }
+    val shape = RoundedCornerShape(10.dp)
+    Box(Modifier.size(36.dp).clip(shape).background(if (bmp == null) Beige else Color.Transparent), contentAlignment = Alignment.Center) {
+        val b = bmp
+        if (b != null) Image(b, null, Modifier.fillMaxSize())
+        else Icon(
+            when (app?.uid) { 0 -> Glyph.Terminal; 1000 -> Glyph.Cpu; else -> Glyph.Apps },
+            null, Modifier.size(18.dp), tint = Muted,
+        )
     }
 }

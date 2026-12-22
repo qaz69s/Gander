@@ -539,6 +539,8 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
     var connAppsVer by mutableStateOf(0)
     /** 连接的应用名：优先查到的应用名称，其次内核给的进程名 */
     fun appOf(c: Conn): String { connAppsVer; return ConnApps.of(c) ?: c.procText }
+    /** 连接的应用（含包名，用于图标）；未解析出 uid 时为 null */
+    fun appInfoOf(c: Conn): ConnApps.App? { connAppsVer; return ConnApps.appOf(c) }
     private var connBusy = false
 
     suspend fun pollConns(force: Boolean = false) {
@@ -551,8 +553,10 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
             val sp = HashMap<String, Double>()
             r.conns.forEach { c ->
                 val p = prevConn[c.id]
-                sp[c.id] = if (p != null && now > p.second) maxOf(0.0, (c.download - p.first) / ((now - p.second) / 1000.0)) else 0.0
-                cur[c.id] = c.download to now
+                // 实时速率：上行 + 下行
+                val total = c.download + c.upload
+                sp[c.id] = if (p != null && now > p.second) maxOf(0.0, (total - p.first) / ((now - p.second) / 1000.0)) else 0.0
+                cur[c.id] = total to now
             }
             prevConn = cur
             connSpeeds = sp
