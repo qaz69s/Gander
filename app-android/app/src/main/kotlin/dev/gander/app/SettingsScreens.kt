@@ -335,7 +335,7 @@ fun ModeScreen(vm: AppVm, focusApps: Boolean, onBack: () -> Unit) {
             InsetDivider()
             SwitchRow("代理共享网络", "热点 / USB 共享也走代理", S["TETHER"] == "1") { vm.modeSave(mapOf("TETHER" to if (it) "1" else "0"), "restart") }
             InsetDivider()
-            NavRow("局域网直连", "私有地址不进 TUN", "始终开启")
+            SwitchRow("局域网直连", "私有地址不进 TUN", S["LAN_PROXY"] != "1") { vm.modeSave(mapOf("LAN_PROXY" to if (it) "0" else "1"), "restart") }
         }
 
         // ---- 分应用代理 ----

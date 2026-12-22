@@ -91,6 +91,8 @@ routing {
     # AI services.
     domain(geosite:openai, geosite:anthropic) -> ai
     # Mainland China.
+    # LAN / private addresses (reach the engine when settings.conf LAN_PROXY=1).
+    dip(geoip:private) -> direct
     domain(geosite:cn) -> direct
     dip(geoip:cn) -> direct
     fallback: proxy

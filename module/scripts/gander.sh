@@ -36,6 +36,12 @@ pkg_uids() {
   done
 }
 
+# 私有网段（局域网）：LAN_PROXY=1 时进 TUN、按 config.dae 规则走；否则（默认 / 没写）直连。
+# 回环、链路本地、组播、广播始终直连。
+is_lan() {
+  case "$1" in 10.*|100.64.*|172.16.*|192.168.*|fc00::*) return 0 ;; *) return 1 ;; esac
+}
+
 net_up() {
   ip link set "$TUN" up mtu "$MTU"
   ip addr add "$TUN4" dev "$TUN" 2>/dev/null
@@ -55,7 +61,15 @@ net_up() {
     ipx $f rule add fwmark $MARK/$MARK pref $P_MARK goto $P_END
     # 局域网/保留地址直连
     if [ $f = 4 ]; then list=$BYPASS4; else list=$BYPASS6; fi
-    for net in $list; do ipx $f rule add to "$net" pref $P_BYPASS goto $P_END; done
+    for net in $list; do
+      if [ "${LAN_PROXY:-0}" = 1 ] && is_lan "$net"; then
+        # 局域网走 TUN：只有应用自己发出的连接进 TUN；系统进程（热点 DHCP/DNS 等）和转发/回包仍直连
+        ipx $f rule add not iif lo to "$net" pref $P_BYPASS goto $P_END
+        ipx $f rule add iif lo uidrange 0-9999 to "$net" pref $P_BYPASS goto $P_END
+      else
+        ipx $f rule add to "$net" pref $P_BYPASS goto $P_END
+      fi
+    done
 
     case "$APP_MODE" in
       whitelist)
@@ -84,7 +98,7 @@ net_up() {
     [ "$IPV6" = 1 ] && ip6tables -I FORWARD -i "$TUN" -j ACCEPT 2>/dev/null
     [ "$IPV6" = 1 ] && ip6tables -I FORWARD -o "$TUN" -j ACCEPT 2>/dev/null
   fi
-  log "routing up ($APP_MODE, ipv6=$IPV6, tether=$TETHER)"
+  log "routing up ($APP_MODE, ipv6=$IPV6, tether=$TETHER, lan_proxy=${LAN_PROXY:-0})"
 }
 
 # global.bootstrap_resolver of config.dae as an ip:port list for --dns (only resolves node server hostnames);
