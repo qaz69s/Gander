@@ -460,32 +460,43 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 每次点选递增：连点时只有最后一次的结果落到界面上 */
+    private var pickSeq = 0
+
+    /** 选节点：界面立刻切过去；切换在后台进行（有上限），超时则显示引擎里的实际选择；等待中可以继续点别的节点 */
     fun pickNode(g: String, n: String) {
         val grp = P[g] ?: return
-        if (n == grp.now || pendingNode.isNotEmpty()) return
+        if (n == grp.now) return
         if (!grp.selectable) { say("${grp.type} 由引擎自动选择，不能手动指定节点"); return }
-        val prev = grp.now
+        val prev = if (pendingNode.isEmpty()) grp.now else prevNow ?: grp.now
+        prevNow = prev
+        val my = ++pickSeq
         P = P + (g to grp.copy(now = n))
         pendingNode = n
         viewModelScope.launch {
             try {
-                Api.selectProxy(g, n)
-                saveSel(g, n)
-                pendingNode = ""
-                // 已有连接还走旧路线：断开经过这个组的连接
-                launch {
-                    try { Api.connections().conns.filter { g in it.chains }.forEach { c -> try { Api.closeConn(c.id) } catch (_: Exception) { } } } catch (_: Exception) { }
+                val now = Api.selectProxy(g, n)
+                if (my != pickSeq) return@launch
+                pendingNode = ""; prevNow = null
+                if (now == n) {
+                    saveSel(g, n)
+                    Api.interruptGroupAsync(g)
+                } else {
+                    P[g]?.let { P = P + (g to it.copy(now = now ?: prev)) }
+                    say(if (now != null) "未切换，当前：$now" else "切换超时")
                 }
                 loadProxies()
                 if (running) loadExit()
             } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-                pendingNode = ""
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (my != pickSeq) return@launch
+                pendingNode = ""; prevNow = null
                 P[g]?.let { P = P + (g to it.copy(now = prev)) }
                 say("切换失败：" + err(e))
             }
         }
     }
+    private var prevNow: String? = null
 
     fun silentDue(): Boolean = silentMin > 0 && System.currentTimeMillis() - lastTest > silentMin * 60_000L
 

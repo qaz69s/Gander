@@ -9,6 +9,9 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -726,8 +729,15 @@ object Api {
 
     private fun pxOf(name: String): JSONObject? = cached("proxies")?.optJSONObject("proxies")?.optJSONObject(name)
 
-    /** 选择节点：策略组用 member id；GLOBAL 改全局模式的目标 */
-    suspend fun selectProxy(group: String, name: String) {
+    /**
+     * 选择节点：策略组用 member id；GLOBAL 改全局模式的目标。返回引擎里这个组此刻选中的成员名（null = 读不到）。
+     *
+     * honk 的 PUT /groups/{id}/selection 先发布新选择，再等经过这个组的旧连接全部关掉才回应
+     * （组开了 interrupt_connections 时）；那一步没有上限，长连接 / 半死的连接能让它一直挂着。
+     * 所以 PUT 在后台跑（长超时，不被界面取消），这里同时回读组的当前选择：读到新成员就算成功，
+     * 不等旧连接关完；到 [SELECT_WAIT_MS] 还没确认就返回引擎此刻的选择，由界面显示真实结果。
+     */
+    suspend fun selectProxy(group: String, name: String): String? {
         val g = pxOf(group) ?: throw Exception("找不到策略组 $group")
         if (group == "GLOBAL") {
             val t = pxOf(name) ?: throw Exception("找不到 $name")
@@ -737,11 +747,57 @@ object Api {
                 "PUT", "/api/v1/x-honk/runtime/mode",
                 JSONObject().put("mode", "global").put("target", JSONObject().put("kind", if (isGroup) "group" else "node").put("id", tid)),
             )
-            return
+            return name
         }
         val gid = g.str("honkId") ?: throw Exception("找不到策略组 $group")
-        val mid = g.optJSONObject("memberIds")?.str(name) ?: throw Exception("$group 里没有 $name")
-        mc("PUT", "/api/v1/groups/" + enc(gid) + "/selection", JSONObject().put("member_id", mid).put("network", "both"))
+        val mids = g.optJSONObject("memberIds") ?: throw Exception("$group 里没有 $name")
+        val mid = mids.str(name) ?: throw Exception("$group 里没有 $name")
+        fun nameOf(id: String?): String? = id?.let { x -> mids.keys().asSequence().firstOrNull { mids.optString(it) == x } }
+        val put = scope.async {
+            mc("PUT", "/api/v1/groups/" + enc(gid) + "/selection", JSONObject().put("member_id", mid).put("network", "both"), SELECT_PUT_MS)
+        }
+        val t0 = System.currentTimeMillis()
+        var last: String? = null
+        while (true) {
+            withTimeoutOrNull(SELECT_POLL_MS) { put.join() }
+            if (put.isCompleted) {
+                val done = runCatching { put.await() }
+                if (done.isSuccess) return name
+                // 选择已发布、只是旧连接没确认关掉（或请求本身超时）：以引擎里的实际选择为准
+                last = runCatching { groupSelection(gid) }.getOrNull()
+                if (last == mid) return name
+                val e = done.exceptionOrNull()
+                if (e is HttpError && e.http in 400..499) throw e
+                return nameOf(last) ?: throw (e ?: Exception("切换失败"))
+            }
+            last = runCatching { groupSelection(gid) }.getOrNull() ?: last
+            if (last == mid) return name
+            if (System.currentTimeMillis() - t0 >= SELECT_WAIT_MS) return nameOf(last)
+        }
+    }
+
+    /** 选择 PUT 的读超时（后台继续等旧连接关闭）、界面最多等多久、回读间隔 */
+    private const val SELECT_PUT_MS = 30_000
+    private const val SELECT_WAIT_MS = 10_000L
+    private const val SELECT_POLL_MS = 700L
+
+    /** 一个策略组此刻选中的 member id（tcp 优先） */
+    private suspend fun groupSelection(gid: String): String? {
+        val o = mc("GET", "/api/v1/groups/" + enc(gid), null, 4000) as? JSONObject ?: return null
+        val sel = o.optJSONObject("runtime")?.optJSONObject("selection")?.let { it.optJSONObject("tcp") ?: it.optJSONObject("udp") }
+        return sel?.str("member_id")
+    }
+
+    /** 断开经过这个组的连接（换节点后已有连接还走旧线路）；后台并发、每个有超时，不拖住切换 */
+    fun interruptGroupAsync(group: String) {
+        scope.launch {
+            try {
+                val ids = withTimeoutOrNull(5000) { connections().conns.filter { group in it.chains }.map { it.id } } ?: return@launch
+                ids.chunked(16).forEach { chunk ->
+                    chunk.map { id -> async { withTimeoutOrNull(4000) { runCatching { closeConn(id) } } } }.awaitAll()
+                }
+            } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e }
+        }
     }
 
     /** 测一个策略组的直接成员（HTTP 冷测，64 个一批）：成员名 → ms（0 = 失败） */
