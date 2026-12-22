@@ -94,13 +94,30 @@ import kotlin.concurrent.thread
  * 启动流程与原来一致：取 root → 检查模块（安装 / 更新 / 待重启）→ 主界面。
  */
 class MainActivity : ComponentActivity() {
+    /** 从更新通知进来：跳到设置页 */
+    var openSettings by mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getStringExtra("open") == "settings") openSettings = true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent?.getStringExtra("open") == "settings") openSettings = true
         Prefs.init(applicationContext)
         ThemeState.load()
         Motion.observeSystem(this)
         applyBars(ThemeState.dark)
         setContent { GanderRoot(this) }
+        UpdateCheck.schedule(applicationContext)
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            val boot = getSharedPreferences("boot", MODE_PRIVATE)
+            if (!boot.getBoolean("askedNotify", false)) {
+                boot.edit().putBoolean("askedNotify", true).apply()
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+            }
+        }
     }
 
     override fun onResume() {
@@ -300,6 +317,9 @@ private fun GanderApp(act: MainActivity, vm: AppVm = viewModel()) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     val stack = remember { mutableStateListOf<Sub>() }
     var focusApps by remember { mutableStateOf(false) }
+    LaunchedEffect(act.openSettings) {
+        if (act.openSettings) { stack.clear(); tab = Tab.Settings; act.openSettings = false }
+    }
 
     // 原来是系统 Toast；改为 App 内的 toast（web 的 toastIn / toastOut 动效）
     LaunchedEffect(vm.toast) {

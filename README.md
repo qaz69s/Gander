@@ -15,7 +15,7 @@
 3. 设置 → 订阅管理 → 添加完整 dae 配置链接
 4. 概览页打开开关（也可用快捷设置磁贴或模块「操作」按钮）
 
-单独的模块包 `gander-module.zip` 也在 Release 里，可手动刷入。
+单独的模块包 `gander-module.zip` 也在 Release 里，可手动刷入。App 每 6 小时后台检查新版并通知，在设置里一键更新。
 
 ## 目录
 | 路径 | 内容 |
@@ -28,6 +28,8 @@
 
 ## 构建
 推送到 `main` 时 Actions 自动编译并发布 `gander-b<构建号>`，其他分支只产出 Artifacts。
+
+`honk-bump` 每天 04:00（北京时间）检查 honk main：有新提交就同步 rev、`[patch]`、profile、rusqlite 和工具链（`.github/scripts/bump-honk.py`），编译通过才提交到 `main` 并发布。
 
 固定签名需在仓库 Secrets 配置 `GANDER_KEYSTORE_B64`、`GANDER_KEYSTORE_PASSWORD`、`GANDER_KEY_ALIAS`、`GANDER_KEY_PASSWORD`，否则每次签名不同，无法覆盖更新。
 

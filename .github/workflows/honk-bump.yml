@@ -1,0 +1,81 @@
+# Daily: if Glassyiris/honk main moved, point daemon/ at it (rev + honk's [patch], profiles, rusqlite, toolchain),
+# build gander-tund, and only when that build passes commit to main and run `build` (which publishes gander-b*).
+name: honk-bump
+on:
+  schedule:
+    - cron: '0 20 * * *'   # 04:00 Asia/Shanghai
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: honk-bump
+
+jobs:
+  bump:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Newer honk?
+        id: up
+        run: |
+          cur=$(grep -oP 'honk-core = \{ git = "[^"]+", rev = "\K[0-9a-f]{40}' daemon/Cargo.toml)
+          new=$(git ls-remote https://github.com/Glassyiris/honk refs/heads/main | cut -f1)
+          echo "current $cur, upstream $new"
+          if [ "$cur" = "$new" ]; then echo "up to date"; echo "new=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          git clone -q --filter=blob:none https://github.com/Glassyiris/honk "$RUNNER_TEMP/honk"
+          git -C "$RUNNER_TEMP/honk" checkout -q "$new"
+          python3 .github/scripts/bump-honk.py "$RUNNER_TEMP/honk"
+          git diff --stat
+
+      - name: Host deps
+        if: steps.up.outputs.new
+        run: sudo apt-get update && sudo apt-get install -y cmake clang libclang-dev ninja-build
+
+      - name: Rust toolchain
+        if: steps.up.outputs.new
+        run: |
+          ch=$(grep -oP '^channel\s*=\s*"\K[^"]+' daemon/rust-toolchain.toml)
+          rustup toolchain install "$ch" --profile minimal --target aarch64-linux-android
+          cargo install --locked cargo-ndk@4.1.2
+
+      - name: Android NDK
+        if: steps.up.outputs.new
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.up.outputs.new
+        with:
+          workspaces: daemon
+
+      - name: Build gander-tund (arm64)
+        if: steps.up.outputs.new
+        working-directory: daemon
+        run: env "BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android=--target=aarch64-linux-android31" cargo ndk -t arm64-v8a --platform 31 build --release --bin gander-tund
+
+      # Same key as build.yml's, so its run reuses this binary instead of compiling again.
+      - uses: actions/cache/save@v4
+        if: steps.up.outputs.new
+        with:
+          path: daemon/target/aarch64-linux-android/release/gander-tund
+          key: gander-tund-${{ hashFiles('daemon/**', '!daemon/target/**') }}
+
+      - name: Commit to main and publish
+        if: steps.up.outputs.new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: ${{ steps.up.outputs.new }}
+        run: |
+          git add daemon/Cargo.toml daemon/Cargo.lock daemon/rust-toolchain.toml
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit -m "chore(engine): honk ${NEW:0:7}"
+          git push origin HEAD:main
+          gh workflow run build.yml --ref main

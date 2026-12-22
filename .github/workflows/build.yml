@@ -1,6 +1,6 @@
 # One workflow for everything: the gander module zip (gander-tund + scripts), then Gander with that zip
 # bundled as assets/module.zip (one-tap install / update in the app).
-# Every push and PR builds; only a push to main publishes a gander-b<run_number> release, which the
+# Every push and PR builds; a push to main (or a manual / honk-bump dispatch on main) publishes a gander-b<run_number> release, which the
 # app's 「检查更新」 reads (Updater.kt parses the body fields app= / module= / module_version=).
 name: build
 on:
@@ -185,10 +185,10 @@ jobs:
           name: Gander
           path: out/*
 
-      # Every push to main publishes gander-b<run_number> (never marked latest); the app compares app= with its
+      # Every push to main (and dispatch on main) publishes gander-b<run_number> (never marked latest); the app compares app= with its
       # versionCode (3000000 + run_number) and module= with the installed module's versionCode.
       - name: Publish release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: gander-b${{ github.run_number }}
