@@ -1,5 +1,5 @@
 [package]
-name = "honk-tund"
+name = "gander-tund"
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0-only"
@@ -7,7 +7,7 @@ publish = false
 description = "Root TUN daemon for Android (Magisk/KernelSU module): runs honk's embedded engine on a kernel TUN device, no VpnService."
 
 [[bin]]
-name = "honk-tund"
+name = "gander-tund"
 path = "src/main.rs"
 
 [dependencies]

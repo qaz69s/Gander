@@ -1462,7 +1462,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "honk-tund"
+name = "gander-tund"
 version = "0.1.0"
 dependencies = [
  "anyhow",

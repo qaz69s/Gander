@@ -1,4 +1,4 @@
-//! honk-tund: honk's embedded engine on a root-owned kernel TUN device.
+//! gander-tund: honk's embedded engine on a root-owned kernel TUN device.
 //!
 //! Same engine and config as doona-android, but instead of Android's VpnService:
 //!   * the TUN fd comes from /dev/net/tun (tun.rs);
@@ -34,7 +34,7 @@ struct Args {
     secret: Option<String>,
     dns: Vec<SocketAddr>,
     threads: usize,
-    /// sha256 of config.dae when it differs from the last applied one (honk.sh): import it again.
+    /// sha256 of config.dae when it differs from the last applied one (gander.sh): import it again.
     reseed: Option<String>,
     /// Where the sha of the config the engine runs is recorded after a reseed.
     applied: Option<PathBuf>,
@@ -42,9 +42,9 @@ struct Args {
 
 fn parse_args() -> Result<Args> {
     let mut a = Args {
-        data_dir: "/data/adb/honk/data".into(),
-        config: "/data/adb/honk/config.dae".into(),
-        tun: "honk0".into(),
+        data_dir: "/data/adb/gander/data".into(),
+        config: "/data/adb/gander/config.dae".into(),
+        tun: "gander0".into(),
         mtu: 9000,
         mark: 0x4002_0000,
         api: Some("127.0.0.1:9090".parse()?),
@@ -86,7 +86,7 @@ fn parse_args() -> Result<Args> {
             "--applied" => a.applied = Some(val()?.into()),
             "-h" | "--help" => {
                 println!(
-                    "honk-tund [--config F] [--data-dir D] [--tun honk0] [--mtu 9000] \
+                    "gander-tund [--config F] [--data-dir D] [--tun gander0] [--mtu 9000] \
                      [--mark 0x40020000] [--api 127.0.0.1:9090|off] [--secret S] \
                      [--dns ip:port,...] [--threads N] [--reseed SHA --applied FILE]"
                 );
@@ -142,18 +142,18 @@ async fn check_secret(
     Ok(next.run(req).await)
 }
 
-/// Records that the engine now runs config.dae as it was when honk.sh hashed it.
+/// Records that the engine now runs config.dae as it was when gander.sh hashed it.
 fn mark_applied(args: &Args) {
     let (Some(sha), Some(path)) = (&args.reseed, &args.applied) else {
         return;
     };
     if let Err(e) = std::fs::write(path, format!("{sha}\n")) {
-        eprintln!("honk-tund: cannot write {}: {e}", path.display());
+        eprintln!("gander-tund: cannot write {}: {e}", path.display());
     }
     if let Some(dir) = path.parent() {
         let _ = std::fs::remove_file(dir.join("reseed.err"));
     }
-    eprintln!("honk-tund: running the new config.dae");
+    eprintln!("gander-tund: running the new config.dae");
 }
 
 /// Why config.dae could not be imported, for the app (reseed.err next to the applied file).
@@ -178,14 +178,14 @@ fn main() -> Result<()> {
     // A database written by the older side-branch engine (schema v5): take it back to v4 so honk main opens it.
     match reseed::downgrade_v5(&args.data_dir) {
         Ok(true) => {
-            eprintln!("honk-tund: state db was schema v5 (older honk build); downgraded to v4, config.dae will be imported");
+            eprintln!("gander-tund: state db was schema v5 (older honk build); downgraded to v4, config.dae will be imported");
             // The engine will run config.dae as imported now; drop the stale record so the app re-syncs it.
             if let Some(p) = &args.applied {
                 let _ = std::fs::remove_file(p);
             }
         }
         Ok(false) => {}
-        Err(e) => eprintln!("honk-tund: state db downgrade failed: {e:#}"),
+        Err(e) => eprintln!("gander-tund: state db downgrade failed: {e:#}"),
     }
 
     // config.dae changed since the engine last took it: clear the stored revisions so this start imports it.
@@ -193,11 +193,11 @@ fn main() -> Result<()> {
         None => None,
         Some(_) => match reseed::prepare(&args.data_dir) {
             Ok(p) => {
-                eprintln!("honk-tund: config.dae changed since last apply; importing it");
+                eprintln!("gander-tund: config.dae changed since last apply; importing it");
                 Some(p)
             }
             Err(e) => {
-                eprintln!("honk-tund: reseed skipped, running the stored config: {e:#}");
+                eprintln!("gander-tund: reseed skipped, running the stored config: {e:#}");
                 record_reseed_error(&args, &format!("无法重新导入配置：{e:#}"));
                 None
             }
@@ -212,7 +212,7 @@ fn main() -> Result<()> {
         }
         Err(e) => match reseed {
             Some(reseed::Prepared::Cleared(backup)) => {
-                eprintln!("honk-tund: new config.dae failed: {e} ({e:?}); rolling back to the previous config");
+                eprintln!("gander-tund: new config.dae failed: {e} ({e:?}); rolling back to the previous config");
                 record_reseed_error(&args, &format!("{e}"));
                 backup.restore().context("restoring the config db")?;
                 EmbeddedRuntime::open(options())
@@ -238,18 +238,18 @@ fn main() -> Result<()> {
         handle.spawn(async move {
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(l) => {
-                    eprintln!("honk-tund: API on http://{addr}");
+                    eprintln!("gander-tund: API on http://{addr}");
                     if let Err(e) = axum::serve(l, router).await {
-                        eprintln!("honk-tund: API server stopped: {e}");
+                        eprintln!("gander-tund: API server stopped: {e}");
                     }
                 }
-                Err(e) => eprintln!("honk-tund: cannot bind API {addr}: {e}"),
+                Err(e) => eprintln!("gander-tund: cannot bind API {addr}: {e}"),
             }
         });
     }
 
     let tun_fd = tun::open(&args.tun).with_context(|| format!("creating TUN {}", args.tun))?;
-    eprintln!("honk-tund: created {}", args.tun);
+    eprintln!("gander-tund: created {}", args.tun);
 
     let started = handle.block_on(async {
         engine
@@ -267,7 +267,7 @@ fn main() -> Result<()> {
     if let Err(e) = started {
         bail!("tunnel start failed: {e} ({e:?})");
     }
-    eprintln!("honk-tund: tunnel running (mark {:#x})", args.mark);
+    eprintln!("gander-tund: tunnel running (mark {:#x})", args.mark);
 
     // Run until SIGTERM/SIGINT, or exit non-zero if the packet worker fails so the
     // module's supervisor restarts us. honk main has no tunnel-state watch, so the engine

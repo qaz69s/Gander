@@ -1,4 +1,4 @@
-# One workflow for everything: the honk_tun module zip (honk-tund + scripts), then Gander with that zip
+# One workflow for everything: the gander module zip (gander-tund + scripts), then Gander with that zip
 # bundled as assets/module.zip (one-tap install / update in the app).
 # Every push and PR builds; only a push to main publishes a gander-b<run_number> release, which the
 # app's 「检查更新」 reads (Updater.kt parses the body fields app= / module= / module_version=).
@@ -30,13 +30,13 @@ jobs:
         with:
           fetch-depth: 0   # module version = number of commits touching module/ or daemon/
 
-      # The core (honk-tund) only rebuilds when daemon/ changes; app / script-only pushes reuse the cached binary.
-      - name: Cached honk-tund
+      # The core (gander-tund) only rebuilds when daemon/ changes; app / script-only pushes reuse the cached binary.
+      - name: Cached gander-tund
         id: core
         uses: actions/cache@v4
         with:
-          path: daemon/target/aarch64-linux-android/release/honk-tund
-          key: honk-tund-${{ hashFiles('daemon/**', '!daemon/target/**') }}
+          path: daemon/target/aarch64-linux-android/release/gander-tund
+          key: gander-tund-${{ hashFiles('daemon/**', '!daemon/target/**') }}
 
       - name: Host deps (BoringSSL needs cmake + libclang)
         if: steps.core.outputs.cache-hit != 'true'
@@ -59,11 +59,11 @@ jobs:
         with:
           workspaces: daemon
 
-      - name: Build honk-tund (arm64)
+      - name: Build gander-tund (arm64)
         if: steps.core.outputs.cache-hit != 'true'
         working-directory: daemon
         # boring-sys runs bindgen, which needs the target's API level (same as doona-android).
-        run: env "BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android=--target=aarch64-linux-android31" cargo ndk -t arm64-v8a --platform 31 build --release --bin honk-tund
+        run: env "BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android=--target=aarch64-linux-android31" cargo ndk -t arm64-v8a --platform 31 build --release --bin gander-tund
 
       - name: Geo data (MetaCubeX)
         run: |
@@ -90,11 +90,11 @@ jobs:
       - name: Package Magisk/KernelSU zip
         run: |
           mkdir -p module/bin module/META-INF/com/google/android
-          cp daemon/target/aarch64-linux-android/release/honk-tund module/bin/
+          cp daemon/target/aarch64-linux-android/release/gander-tund module/bin/
           # Ship the NDK C++ runtime when the daemon needs it (else: CANNOT LINK EXECUTABLE ... libc++_shared.so).
           RE="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          "$RE" -d module/bin/honk-tund | grep NEEDED
-          for lib in $("$RE" -d module/bin/honk-tund | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
+          "$RE" -d module/bin/gander-tund | grep NEEDED
+          for lib in $("$RE" -d module/bin/gander-tund | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
             f="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/$lib"
             if [ -f "$f" ]; then echo "bundling $lib"; cp "$f" module/bin/; fi
           done
@@ -102,12 +102,12 @@ jobs:
           curl -fsSL -o module/META-INF/com/google/android/update-binary \
             https://raw.githubusercontent.com/topjohnwu/Magisk/master/scripts/module_installer.sh
           echo "#MAGISK" > module/META-INF/com/google/android/updater-script
-          cd module && zip -r9 ../honk_tun-arm64.zip . -x '*.gitkeep'
+          cd module && zip -r9 ../gander-module-arm64.zip . -x '*.gitkeep'
 
       - uses: actions/upload-artifact@v4
         with:
-          name: honk_tun-arm64
-          path: honk_tun-arm64.zip
+          name: gander-module-arm64
+          path: gander-module-arm64.zip
 
   apk:
     needs: build
@@ -116,19 +116,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The artifact is honk_tun-arm64.zip inside the artifact zip; download-artifact unpacks the outer one,
+      # The artifact is gander-module-arm64.zip inside the artifact zip; download-artifact unpacks the outer one,
       # leaving the real flashable zip, which goes into the APK as assets/module.zip (stored, not recompressed).
       # Its (stamped) module.prop replaces the repo's, so BuildConfig.MODULE_* match the bundled module.
       - uses: actions/download-artifact@v4
         with:
-          name: honk_tun-arm64
+          name: gander-module-arm64
           path: module-dl
 
       - name: Bundle module into assets
         run: |
           mkdir -p app-android/app/src/main/assets
-          cp module-dl/honk_tun-arm64.zip app-android/app/src/main/assets/module.zip
-          unzip -p module-dl/honk_tun-arm64.zip module.prop > module/module.prop
+          cp module-dl/gander-module-arm64.zip app-android/app/src/main/assets/module.zip
+          unzip -p module-dl/gander-module-arm64.zip module.prop > module/module.prop
           cat module/module.prop
           ls -l app-android/app/src/main/assets
 
@@ -176,7 +176,7 @@ jobs:
           echo "app=$((3000000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
           mkdir -p out
           cp app-android/app/build/outputs/apk/release/app-release.apk out/Gander.apk
-          cp module-dl/honk_tun-arm64.zip out/gander-module.zip
+          cp module-dl/gander-module-arm64.zip out/gander-module.zip
           unzip -lv out/Gander.apk assets/module.zip
           ls -l out
 

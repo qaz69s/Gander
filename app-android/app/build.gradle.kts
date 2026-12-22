@@ -16,7 +16,7 @@ val buildNum: Int = System.getenv("GANDER_BUILD")?.toIntOrNull() ?: 0
 val updateRepo: String = System.getenv("GITHUB_REPOSITORY") ?: "qaz69s/honk-tun"
 
 android {
-    namespace = "dev.honktun.gander"
+    namespace = "dev.gander.app"
     // material3 1.5（Compose BOM 2026.12.00）需要 compileSdk 37.1
     compileSdk {
         version = release(37) {
@@ -25,8 +25,8 @@ android {
     }
 
     defaultConfig {
-        // 新包名：与 Honk Box（dev.honktun.clarity）并存安装
-        applicationId = "dev.honktun.gander"
+        // 包名 dev.gander.app（旧的 dev.honktun.gander / Honk Box 可以卸载）
+        applicationId = "dev.gander.app"
         minSdk = 31
         targetSdk = 35
         // CI：3000000 + 构建号，每次推送都比上一版新

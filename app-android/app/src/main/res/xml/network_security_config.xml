@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- honk-tund 的 API 在 127.0.0.1（明文 HTTP）；配置订阅链接由用户填写，可能是 http://，所以放行明文 -->
+<!-- gander-tund 的 API 在 127.0.0.1（明文 HTTP）；配置订阅链接由用户填写，可能是 http://，所以放行明文 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

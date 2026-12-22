@@ -12,16 +12,16 @@
 #   SMART_ON_NO_NET=keep            无网络时 start | stop | keep
 #   SMART_DEBOUNCE=3                网络稳定几秒后才动作
 # 只在网络变化时动作：手动启停一直保持到下次网络变化；读不到网络状态时不动作。
-MODDIR=/data/adb/modules/honk_tun
-DATA=/data/adb/honk
+MODDIR=/data/adb/modules/gander
+DATA=/data/adb/gander
 RUN=$DATA/run
-CTL="$MODDIR/scripts/honk.sh"
+CTL="$MODDIR/scripts/gander.sh"
 SETTINGS=$DATA/settings.conf
 LIST=$DATA/ssid.list
 STATE=$RUN/smart.state
 PIDF=$RUN/smart.pid
 PAUSED=$RUN/smart.paused
-LOG=$RUN/honk.log
+LOG=$RUN/gander.log
 mkdir -p "$RUN" 2>/dev/null
 [ -f "$LIST" ] || : > "$LIST"
 
@@ -214,7 +214,7 @@ act() { # start | stop | keep
         sh "$CTL" stop >/dev/null 2>&1
         write_state stop "已暂停"
       else write_state stop "已停止"; fi
-      touch "$PAUSED"   # honk.sh start 会清掉
+      touch "$PAUSED"   # gander.sh start 会清掉
       ;;
     *) write_state keep "保持" ;;
   esac

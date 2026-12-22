@@ -1,5 +1,5 @@
 global {
-    data_dir: '/data/adb/honk/data'
+    data_dir: '/data/adb/gander/data'
     nfqueue_enable: false
     log_level: info
     dial_mode: domain

@@ -74,7 +74,7 @@ pub fn prepare(data_dir: &Path) -> Result<Prepared> {
         )
         .context("clearing revisions")?;
         tx.commit().context("commit")?;
-        eprintln!("honk-tund: reseed: cleared {revisions} config revision(s); node selections and caches kept");
+        eprintln!("gander-tund: reseed: cleared {revisions} config revision(s); node selections and caches kept");
     }
     fix_modes(&state);
     Ok(Prepared::Cleared(Backup { state, dir, files }))
@@ -94,7 +94,7 @@ impl Backup {
     }
 }
 
-/// honk main's state database is schema v4. Earlier honk-tund builds ran a honk side branch whose
+/// honk main's state database is schema v4. Earlier gander-tund builds ran a honk side branch whose
 /// v5 schema added `revision.restored_from` and `traffic_usage_hourly.connection_count`; main refuses
 /// a newer schema and would start in recovery. Takes such a database back to v4: the config revisions
 /// are dropped (the start then imports config.dae again), traffic usage keeps its byte counters, and
