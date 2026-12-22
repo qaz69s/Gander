@@ -16,6 +16,8 @@ ATTEMPT=$RUN/attempt
 
 . "$GANDER_DIR/settings.conf"
 P_BYPASS=$PREF
+P_FWD=$((PREF + 1))
+P_LAN=$((PREF + 2))
 P_MARK=$((PREF + 5))
 P_APP=$((PREF + 6))
 P_TUN=$((PREF + 10))
@@ -57,6 +59,7 @@ net_up() {
     ipx $f route replace default dev "$TUN" table "$TABLE"
     # 跳转终点：什么都不做，继续交给 Android netd 自己的规则
     ipx $f rule add pref $P_END nop
+    ipx $f rule add pref $P_LAN nop
     # gander-tund 自己的出站连接（带 MARK）直连
     ipx $f rule add fwmark $MARK/$MARK pref $P_MARK goto $P_END
     # 局域网/保留地址直连
@@ -64,8 +67,10 @@ net_up() {
     for net in $list; do
       if [ "${LAN_PROXY:-0}" = 1 ] && is_lan "$net"; then
         # 局域网走 TUN：只有应用自己发出的连接进 TUN；系统进程（热点 DHCP/DNS 等）和转发/回包仍直连
-        ipx $f rule add not iif lo to "$net" pref $P_BYPASS goto $P_END
+        # （不能用 not iif lo：ip rule 的 not 取反的是整条规则，会让所有非局域网流量都 goto 直连）
         ipx $f rule add iif lo uidrange 0-9999 to "$net" pref $P_BYPASS goto $P_END
+        ipx $f rule add iif lo to "$net" pref $P_BYPASS goto $P_LAN
+        ipx $f rule add to "$net" pref $P_FWD goto $P_END
       else
         ipx $f rule add to "$net" pref $P_BYPASS goto $P_END
       fi
@@ -130,7 +135,7 @@ dns_arg() {
 
 net_down() {
   for f in 4 6; do
-    for p in $P_BYPASS $P_MARK $P_APP $P_TUN $P_END; do
+    for p in $P_BYPASS $P_FWD $P_LAN $P_MARK $P_APP $P_TUN $P_END; do
       while ipx $f rule del pref $p; do :; done
     done
     ipx $f route flush table "$TABLE"
