@@ -246,7 +246,7 @@ object Glyph {
         "阻止" to Ban, "fwmark" to Tag, "routing-mark" to Tag, "路由表" to Table, "运行组" to Cpu,
         "移动数据" to Cell, "无网络" to WifiOff, "防抖" to Timer, "启动延迟" to Timer, "动画" to Sparkle, "主题" to Palette, "深色" to Moon, "外观" to Palette, "强调色" to Palette,
         "看门狗" to ShieldCheck, "重启上限" to Repeat, "内核更新" to Download, "GeoData" to MapIcon, "在线面板" to External,
-        "外部控制器" to Link, "控制器连接" to Plug, "数据目录" to Folder, "App 版本" to Info, "内置模块" to Package, "模块内核" to Package,
+        "外部控制器" to Link, "控制器连接" to Plug, "数据目录" to Folder, "App 版本" to Info, "内置模块" to Package, "模块内核" to Package, "Gander 模块" to Package,
         "隐藏超时" to EyeOff, "本次流量" to Database, "流量" to Database, "内存" to Cpu, "连接" to Link, "实时速率" to Activity, "速率" to Activity,
         "出站模式" to Route, "当前出口" to Globe, "排序" to Sort, "图标样式" to Image, "测速" to Zap,
         "MTU" to Cpu, "规则优先级" to Table, "API" to Link, "SECRET" to Tag, "引擎" to Package, "回退 DNS" to Server, "覆写" to Layers, "诊断" to Activity, "重启 Gander" to Repeat,
