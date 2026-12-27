@@ -22,7 +22,7 @@ class GanderTileService : TileService() {
         if (busy) return
         val wasActive = qsTile?.state == Tile.STATE_ACTIVE
         busy = true
-        show(Tile.STATE_UNAVAILABLE, if (wasActive) "正在停止…" else "正在启动…")
+        show(Tile.STATE_UNAVAILABLE, null)
         thread {
             val r = if (wasActive) RootShell.run("$core stop", 30_000)
                     else RootShell.run("$core start", 90_000)
@@ -40,7 +40,7 @@ class GanderTileService : TileService() {
                 r.out.trim() == "NOMOD" -> show(Tile.STATE_UNAVAILABLE, "未安装模块")
                 else -> {
                     val running = parseRunning(r.out)
-                    show(if (running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE, if (running) "运行中" else "已停止")
+                    show(if (running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE, null)
                 }
             }
         }
@@ -51,12 +51,12 @@ class GanderTileService : TileService() {
         JSONObject(s).optBoolean("running", false)
     } catch (_: Exception) { false }
 
-    private fun show(state: Int, sub: String) {
+    /** 运行 / 停止只靠磁贴颜色区分，不写副标题；只有出错（无 root、未装模块、启停失败）时才写一行 */
+    private fun show(state: Int, sub: String?) {
         val t = qsTile ?: return
         t.state = state
         t.label = getString(R.string.app_name)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) t.subtitle = sub
-        else t.contentDescription = "Gander $sub"
         t.updateTile()
     }
 }
